@@ -18,6 +18,7 @@ import {
   saveSupabaseConfig,
 } from '../services/supabaseSync';
 import type { RoomRole, SyncStatus } from '../hooks/useCloudRoom';
+import type { ClubRole } from '../types/schedule';
 import { vibrateSuccess, vibrateWarning } from '../utils/vibrate';
 import { StatusPill, UiModal } from './ui/Primitives';
 
@@ -42,6 +43,10 @@ interface CloudRoomModalProps {
   onLeaveRoom: () => void;
   onUpgradeToCoHost: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   onUpdateRoomPin?: (newPin: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Vai trò CLB (Host CLB được phép hạ xuống chế độ Xem) */
+  clubRole?: ClubRole;
+  /** Host hạ phiên xuống VIEWER, không rời phòng/CLB */
+  onSwitchToViewMode?: () => void;
 }
 
 export const CloudRoomModal: React.FC<CloudRoomModalProps> = ({
@@ -58,8 +63,12 @@ export const CloudRoomModal: React.FC<CloudRoomModalProps> = ({
   onLeaveRoom,
   onUpgradeToCoHost,
   onUpdateRoomPin,
+  clubRole = 'GUEST',
+  onSwitchToViewMode,
 }) => {
   const isViewer = role === 'VIEWER';
+  const canSwitchToView =
+    Boolean(onSwitchToViewMode) && (clubRole === 'CLUB_HOST' || role === 'CO_HOST');
   const [activeTab, setActiveTab] = useState<'MANAGE' | 'JOIN' | 'CONFIG'>('MANAGE');
 
   const [newRoomCode, setNewRoomCode] = useState(() => {
@@ -362,6 +371,21 @@ create policy "Public delete receipts" on storage.objects for delete using (buck
                       : 'Quét mã để mở trang theo dõi sân (Chỉ xem)'}
                   </p>
                 </div>
+
+                {/* Chuyển sang chế độ Xem (Host CLB / Co-Host) — thay cho nút trên Header mobile */}
+                {canSwitchToView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSwitchToViewMode?.();
+                      onClose();
+                    }}
+                    className="ui-btn ui-btn-secondary w-full justify-center"
+                  >
+                    <Eye className="w-4 h-4 shrink-0" />
+                    <span>Chuyển sang chế độ Xem</span>
+                  </button>
+                )}
 
                 {/* Co-Host Link & PIN Management (CO_HOST only) */}
                 {role === 'CO_HOST' && (

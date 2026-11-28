@@ -495,6 +495,54 @@ export function buildWeeklyScheduleView(params: {
 }
 
 // =============================================================================
+// 3b. Kế thừa ảo lịch FIXED sang tuần cụ thể (không ghi DB khi chỉ xem)
+// =============================================================================
+
+export const INHERITED_FIXED_ID_PREFIX = 'inherited_fixed:';
+
+/** Bản ghi ảo sinh từ lịch FIXED (chưa có dòng riêng của tuần trong DB) */
+export function isInheritedFixedEntry(
+  entry: Pick<MemberScheduleEntry, 'id'> | null | undefined
+): boolean {
+  return Boolean(entry && typeof entry.id === 'string' && entry.id.startsWith(INHERITED_FIXED_ID_PREFIX));
+}
+
+export interface ResolveEffectiveWeekEntriesParams {
+  weekKey: WeekKey;
+  weekEntriesByMemberId: Record<string, MemberScheduleEntry>;
+  fixedEntriesByMemberId: Record<string, MemberScheduleEntry>;
+  /** Chỉ thành viên active mới được kế thừa lịch FIXED */
+  activeMemberIds: readonly string[];
+}
+
+/**
+ * Trả về lịch hiệu lực của tuần: bản ghi riêng của tuần luôn thắng; thành viên active chưa có
+ * bản ghi tuần nhưng đã có FIXED sẽ dùng FIXED làm mặc định (bản ghi ảo, id có tiền tố
+ * `inherited_fixed:`). Với weekKey === 'FIXED' trả về nguyên bản ghi tuần. Thuần túy, không ghi DB.
+ */
+export function resolveEffectiveWeekEntries(
+  params: ResolveEffectiveWeekEntriesParams
+): Record<string, MemberScheduleEntry> {
+  const { weekKey, weekEntriesByMemberId, fixedEntriesByMemberId, activeMemberIds } = params;
+  if (weekKey === 'FIXED') return weekEntriesByMemberId;
+
+  let result: Record<string, MemberScheduleEntry> | null = null;
+  for (const memberId of activeMemberIds) {
+    if (weekEntriesByMemberId[memberId]) continue;
+    const fixed = fixedEntriesByMemberId[memberId];
+    if (!fixed) continue;
+    if (!result) result = { ...weekEntriesByMemberId };
+    result[memberId] = {
+      ...fixed,
+      id: `${INHERITED_FIXED_ID_PREFIX}${weekKey}:${memberId}`,
+      weekKey,
+      busySlots: normalizeBusySlots(fixed.busySlots),
+    };
+  }
+  return result ?? weekEntriesByMemberId;
+}
+
+// =============================================================================
 // 4. Thống kê nộp lịch & Tính Heatmap (Sliding Window 1h, 1.5h, 2h, 3h)
 // =============================================================================
 

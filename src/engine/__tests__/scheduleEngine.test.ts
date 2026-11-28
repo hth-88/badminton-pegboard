@@ -28,6 +28,8 @@ import {
   suggestTwoShifts,
    toggleBusySlot,
   TOTAL_WEEKLY_SLOTS,
+  isInheritedFixedEntry,
+  resolveEffectiveWeekEntries,
 } from '../scheduleEngine';
 import type { ClubMember, MemberScheduleEntry, ScheduleSlotKey, WeekKey } from '../../types/schedule';
 
@@ -789,4 +791,81 @@ describe('Phase 2 — Pure Schedule Engine (src/engine/scheduleEngine.ts)', () =
       expect(hours).toEqual([19, 19]);
     });
   });
-});
+
+  describe('7. Stage E — Kế thừa ảo lịch FIXED sang tuần cụ thể', () => {
+    const m1 = makeMember('m1', 'An');
+    const m2 = makeMember('m2', 'Bình');
+    const m3 = makeMember('m3', 'Chi');
+    const inactive = makeMember('m4', 'Dũng', { isActive: false });
+    const fixedMap = {
+      m1: makeScheduleEntry('m1', ['0-19', '1-19'], 'FIXED', 'cố định'),
+      m2: makeScheduleEntry('m2', ['2-20'], 'FIXED'),
+      m4: makeScheduleEntry('m4', ['3-20'], 'FIXED'),
+    };
+
+    it('thành viên active chưa có dòng tuần nhưng có FIXED → dùng FIXED ảo; người không có FIXED không bị bịa lịch', () => {
+      const result = resolveEffectiveWeekEntries({
+        weekKey: '2026-W49',
+        weekEntriesByMemberId: {},
+        fixedEntriesByMemberId: fixedMap,
+        activeMemberIds: [m1.id, m2.id, m3.id],
+      });
+      expect(Object.keys(result).sort()).toEqual(['m1', 'm2']);
+      expect(result.m1.busySlots).toEqual(['0-19', '1-19']);
+      expect(result.m1.weekKey).toBe('2026-W49');
+      expect(isInheritedFixedEntry(result.m1)).toBe(true);
+
+      const summary = getScheduleSubmissionSummary([m1, m2, m3, inactive], result);
+      expect(summary.submittedCount).toBe(2);
+      expect(summary.totalActiveCount).toBe(3);
+    });
+
+    it('dòng riêng của tuần ghi đè FIXED (không ảnh hưởng FIXED) và không bị gắn cờ kế thừa', () => {
+      const own = makeScheduleEntry('m1', ['4-19'], '2026-W49');
+      const result = resolveEffectiveWeekEntries({
+        weekKey: '2026-W49',
+        weekEntriesByMemberId: { m1: own },
+        fixedEntriesByMemberId: fixedMap,
+        activeMemberIds: [m1.id, m2.id],
+      });
+      expect(result.m1).toBe(own);
+      expect(isInheritedFixedEntry(result.m1)).toBe(false);
+      expect(result.m2.busySlots).toEqual(['2-20']);
+      expect(fixedMap.m1.busySlots).toEqual(['0-19', '1-19']);
+    });
+
+    it('thành viên inactive không kế thừa; weekKey FIXED trả nguyên bản ghi; Heatmap tính cả bản ghi kế thừa', () => {
+      const inactiveResult = resolveEffectiveWeekEntries({
+        weekKey: '2026-W49',
+        weekEntriesByMemberId: {},
+        fixedEntriesByMemberId: fixedMap,
+        activeMemberIds: [m1.id],
+      });
+      expect(inactiveResult.m4).toBeUndefined();
+
+      const raw = {};
+      expect(
+        resolveEffectiveWeekEntries({
+          weekKey: 'FIXED',
+          weekEntriesByMemberId: raw,
+          fixedEntriesByMemberId: fixedMap,
+          activeMemberIds: [m1.id],
+        })
+      ).toBe(raw);
+
+      const entries = resolveEffectiveWeekEntries({
+        weekKey: '2026-W49',
+        weekEntriesByMemberId: {},
+        fixedEntriesByMemberId: fixedMap,
+        activeMemberIds: [m1.id, m2.id],
+      });
+      const heatmap = computeHeatmap({
+        members: [m1, m2],
+        entriesByMemberId: entries,
+        durationHours: 1,
+      });
+      const slot = heatmap.find((s) => s.dayOfWeek === 0 && s.startHour === 19);
+      expect(slot?.submittedCount).toBe(2);
+      expect(slot?.fullFreeMemberIds).toEqual(['m2']);
+    });
+  });});

@@ -1,13 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  CalendarClock,
   Check,
   ChevronDown,
-  Copy,
   GripVertical,
-  Info,
   Lock,
-  LockOpen,
   RotateCcw,
   Save,
   Sparkles,
@@ -15,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  getIsoWeekKeyFromDate,
   makeSlotKey,
   normalizeBusySlots,
   setDayBusySlots,
@@ -54,9 +49,6 @@ import {
   resolveNearestScheduleHour,
 } from './scheduleUiHelpers';
 
-export const FIXED_SCHEDULE_HELP_TEXT =
-  'Lưu sẵn lịch học/làm cố định hàng tuần để setup nhanh; các tuần sau chỉ cần bấm Áp dụng lịch cứng rồi chỉnh lại vài buổi phát sinh.';
-
 export interface MyScheduleEditorProps {
   schedule: ReturnType<typeof useClubSchedule>;
   uiPermissions: ResolvedUiPermissions;
@@ -67,6 +59,7 @@ type PendingPinEditIntent =
   | { kind: 'TOGGLE_SLOT'; day: DayOfWeek; hour: ScheduleHour }
   | { kind: 'SET_DAY'; day: DayOfWeek; isBusy: boolean }
   | { kind: 'SAVE_DRAFT' }
+  | { kind: 'SAVE_FIXED' }
   | { kind: 'COPY_FIXED' }
   | { kind: 'UNLOCK_ONLY' };
 
@@ -83,12 +76,11 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
     selectedMember,
     activeMembers,
     weekEntriesByMemberId,
+    rawWeekEntriesByMemberId,
     fixedEntriesByMemberId,
     isHost,
     selectCurrentMember,
-    selectWeek,
     isMemberPinUnlocked,
-    lockMemberPin,
     verifyAndCacheMemberPin,
     saveScheduleEntry,
     copyMyFixedToCurrentWeek,
@@ -96,7 +88,9 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
     setMemberPersonalPin,
   } = schedule;
 
+  // Lịch hiệu lực: dòng riêng của tuần, hoặc kế thừa ảo từ FIXED nếu chưa có dòng riêng
   const savedEntry = selectedMember ? weekEntriesByMemberId[selectedMember.id] : undefined;
+  const rawWeekEntry = selectedMember ? rawWeekEntriesByMemberId?.[selectedMember.id] : undefined;
   const fixedEntry = selectedMember ? fixedEntriesByMemberId[selectedMember.id] : undefined;
   const isWeekLocked = Boolean(club?.lockedWeeks?.includes(weekKey));
   const canEditGrid = Boolean(selectedMember) && uiPermissions.canEditOwnSchedule;
@@ -111,14 +105,6 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
   const requiresPinBeforeEdit = Boolean(
     selectedMember && selectedMember.hasPin && !isHost && !hasUnlockedPersonalPin
   );
-
-  // Ghi nhớ tuần ISO gần nhất để khi đang ở màn hình Set lịch cứng ('FIXED') có thể quay lại đúng tuần đang xem
-  const [fallbackIsoWeek, setFallbackIsoWeek] = useState<`${number}-W${string}`>(() =>
-    weekKey !== 'FIXED' ? weekKey : getIsoWeekKeyFromDate(new Date())
-  );
-  if (weekKey !== 'FIXED' && weekKey !== fallbackIsoWeek) {
-    setFallbackIsoWeek(weekKey);
-  }
 
   // Đồng bộ bản nháp theo thành viên / tuần / dữ liệu Cloud mới nhất mà không dùng setState trong useEffect
   const contextKey = `${clubCode ?? ''}|${weekKey}|${selectedMemberId ?? ''}`;
@@ -153,34 +139,6 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
   // Bộ chọn thành viên chuẩn mobile 1 tay (Bottom Sheet / Modal)
   const [showMemberPicker, setShowMemberPicker] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
-
-  // Popover giải thích Lịch cứng (ⓘ)
-  const [showFixedInfo, setShowFixedInfo] = useState(false);
-  const fixedInfoWrapRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!showFixedInfo) return;
-    const handlePointerDownOutside = (event: PointerEvent) => {
-      if (
-        fixedInfoWrapRef.current &&
-        event.target instanceof Node &&
-        !fixedInfoWrapRef.current.contains(event.target)
-      ) {
-        setShowFixedInfo(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowFixedInfo(false);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDownOutside);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDownOutside);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [showFixedInfo]);
 
   // Modal Tự đăng ký tên mới
   const [showRegisterModal, setShowRegisterModal] = useState(false);
@@ -218,6 +176,15 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
 
   const visibleHours = useMemo(() => getVisibleScheduleHours(), []);
   const busySlotSet = useMemo(() => new Set(draftBusySlots), [draftBusySlots]);
+
+  // Lưới đang xem khác lịch cứng đã lưu → mới hiện nút "Về lịch cứng"
+  const isDraftDifferentFromFixed = useMemo(() => {
+    if (!fixedEntry) return false;
+    const fixedSlots = normalizeBusySlots(fixedEntry.busySlots);
+    if (fixedSlots.length !== draftBusySlots.length) return true;
+    const fixedSet = new Set(fixedSlots);
+    return draftBusySlots.some((slot) => !fixedSet.has(slot));
+  }, [fixedEntry, draftBusySlots]);
 
   const filteredPickerMembers = useMemo(() => {
     const q = normalizeSearchText(memberSearch).trim();
@@ -528,33 +495,62 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
     }
   };
 
-  const executeCopyFromFixed = async (explicitMemberPin?: string) => {
+  const executeSaveFixed = async (explicitMemberPin?: string) => {
     if (!selectedMember) return;
 
     if (!explicitMemberPin && requiresPinBeforeEdit) {
-      requestPinForEdit({ kind: 'COPY_FIXED' });
+      requestPinForEdit({ kind: 'SAVE_FIXED' });
       return;
     }
 
-    if (!fixedEntry) {
-      if (explicitMemberPin) {
-        setIsVerifyingEditPin(true);
-        try {
-          const pinRes = await verifyAndCacheMemberPin(selectedMember.id, explicitMemberPin);
-          if (pinRes.data !== true) {
-            vibrateWarning();
-            setVerifyPinError(pinRes.error ?? 'Mã PIN cá nhân không chính xác.');
-            return;
-          }
-          setPendingPinIntent(null);
-          setVerifyPinInput('');
-          setVerifyPinError(null);
-        } finally {
-          setIsVerifyingEditPin(false);
+    setIsSaving(true);
+    setLocalError(null);
+    try {
+      const res = await saveScheduleEntry({
+        memberId: selectedMember.id,
+        weekKey: 'FIXED',
+        busySlots: draftBusySlots,
+        note: draftNote.trim(),
+        memberPin: explicitMemberPin,
+      });
+
+      if (res.errorCode === 'INVALID_MEMBER_PIN') {
+        if (explicitMemberPin) {
+          setVerifyPinError(res.error ?? 'Mã PIN cá nhân không chính xác.');
+        } else {
+          requestPinForEdit({ kind: 'SAVE_FIXED' });
         }
+        return;
       }
-      onShowToast?.('Bạn chưa có lịch cứng. Đang mở màn hình Set lịch cứng...');
-      void selectWeek('FIXED');
+
+      if (res.error || !res.data) {
+        vibrateWarning();
+        const errMsg = res.error ?? 'Không thể lưu lịch cứng.';
+        if (explicitMemberPin) {
+          setVerifyPinError(errMsg);
+        } else {
+          setLocalError(errMsg);
+        }
+        return;
+      }
+
+      vibrateSuccess();
+      // Nếu tuần này chưa có dòng riêng thì lưới hiện tại chính là lịch kế thừa → không còn nháp
+      if (!rawWeekEntry) setIsDirty(false);
+      setPendingPinIntent(null);
+      setVerifyPinInput('');
+      setVerifyPinError(null);
+      onShowToast?.(`Đã lưu lịch cứng cho ${selectedMember.name}.`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const executeCopyFromFixed = async (explicitMemberPin?: string) => {
+    if (!selectedMember || !fixedEntry) return;
+
+    if (!explicitMemberPin && requiresPinBeforeEdit) {
+      requestPinForEdit({ kind: 'COPY_FIXED' });
       return;
     }
 
@@ -595,7 +591,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
       setPendingPinIntent(null);
       setVerifyPinInput('');
       setVerifyPinError(null);
-      onShowToast?.(`Đã áp dụng lịch cứng vào tuần ${weekKey} cho ${selectedMember.name}!`);
+      onShowToast?.(`Đã về lịch cứng cho tuần ${weekKey} (${selectedMember.name}).`);
     } finally {
       setIsSaving(false);
     }
@@ -613,6 +609,11 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
 
     if (pendingPinIntent.kind === 'SAVE_DRAFT') {
       await executeSaveSchedule(cleanPin);
+      return;
+    }
+
+    if (pendingPinIntent.kind === 'SAVE_FIXED') {
+      await executeSaveFixed(cleanPin);
       return;
     }
 
@@ -750,13 +751,29 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
       <div className="ui-card p-4 md:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
           <div className="flex-1 min-w-0">
-            <span
-              id="schedule-member-picker-label"
-              className="block text-[14px] font-semibold mb-1.5"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              Tên của bạn trong CLB
-            </span>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span
+                id="schedule-member-picker-label"
+                className="block text-[14px] font-semibold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Chọn lịch
+              </span>
+              {selectedMember && (uiPermissions.canSetOwnPin || isHost) && (
+                <button
+                  type="button"
+                  onClick={openPinSetupModal}
+                  aria-label={selectedMember.hasPin ? 'Đổi hoặc gỡ PIN khóa lịch' : 'Đặt PIN khóa lịch'}
+                  className="min-h-[32px] px-1 inline-flex items-center gap-1 text-[13px] font-semibold"
+                  style={{
+                    color: selectedMember.hasPin ? 'var(--text-secondary)' : 'var(--color-accent)',
+                  }}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>{selectedMember.hasPin ? 'Đã khóa PIN' : 'Đặt PIN'}</span>
+                </button>
+              )}
+            </div>
             <button
               id="schedule-member-picker-trigger"
               type="button"
@@ -834,193 +851,34 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
           )}
         </div>
 
-        {/* Dòng gợi ý / trạng thái PIN nhẹ nhàng bên dưới bộ chọn tên */}
-        {selectedMember && (uiPermissions.canSetOwnPin || isHost) && (
-          <div
-            className="flex items-center gap-1.5 flex-wrap text-[14px] leading-snug"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {!selectedMember.hasPin ? (
-              <>
-                <span>Chưa khóa lịch ·</span>
-                <button
-                  type="button"
-                  onClick={openPinSetupModal}
-                  className="min-h-[44px] px-1 inline-flex items-center font-semibold underline decoration-dotted underline-offset-4"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Tạo PIN 4 số nếu muốn tránh sửa nhầm
-                </button>
-              </>
-            ) : isHost ? (
-              <>
-                <Lock
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <span>Thành viên có PIN riêng (Host được chỉnh trực tiếp) ·</span>
-                <button
-                  type="button"
-                  onClick={openPinSetupModal}
-                  className="min-h-[44px] px-1 inline-flex items-center font-semibold underline decoration-dotted underline-offset-4"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Đổi / Gỡ PIN
-                </button>
-              </>
-            ) : hasUnlockedPersonalPin ? (
-              <>
-                <LockOpen
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: 'var(--color-accent)' }}
-                />
-                <span>Đã mở khóa chỉnh sửa trên máy này ·</span>
-                <button
-                  type="button"
-                  onClick={openPinSetupModal}
-                  className="min-h-[44px] px-1 inline-flex items-center font-semibold underline decoration-dotted underline-offset-4"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Đổi PIN 4 số
-                </button>
-                {lockMemberPin && (
-                  <>
-                    <span>·</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        lockMemberPin(selectedMember.id);
-                        onShowToast?.(`Đã khóa lại lịch của ${selectedMember.name} trên máy này.`);
-                      }}
-                      className="min-h-[44px] px-1 inline-flex items-center font-semibold underline decoration-dotted underline-offset-4"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      Khóa lại
-                    </button>
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                <Lock
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <span>Xem tự do · Chạm vào ô giờ để nhập PIN sửa lịch ·</span>
-                <button
-                  type="button"
-                  onClick={openPinSetupModal}
-                  className="min-h-[44px] px-1 inline-flex items-center font-semibold underline decoration-dotted underline-offset-4"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Đổi PIN 4 số
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Thanh trạng thái báo lịch & cụm nút Lịch cứng + nút Thông tin (ⓘ) */}
-        {selectedMember && (
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-2 border-t ui-divider">
-            <div className="flex items-center gap-2 flex-wrap">
-              {savedEntry ? (
-                <StatusPill tone="accent">
-                  <Check className="w-3.5 h-3.5" />
-                  <span>
-                    {weekKey === 'FIXED' ? 'Đã lưu lịch cứng' : 'Đã báo lịch tuần này'}
-                  </span>
-                </StatusPill>
-              ) : (
-                <StatusPill tone="warning">
-                  <span>
-                    {weekKey === 'FIXED' ? 'Chưa lưu lịch cứng' : 'Chưa báo lịch tuần này'}
-                  </span>
-                </StatusPill>
-              )}
-            </div>
-
-            <div
-              ref={fixedInfoWrapRef}
-              className="relative flex items-center gap-1.5 flex-wrap"
+        {/* Lịch cứng: 1 nút chính + 1 nút phụ (chỉ khi tuần đang xem lệch FIXED) */}
+        {selectedMember && weekKey !== 'FIXED' && (
+          <div className="flex items-center gap-2 flex-wrap pt-2 border-t ui-divider">
+            <button
+              type="button"
+              disabled={!canEditGrid || isSaving}
+              onClick={() => {
+                void executeSaveFixed();
+              }}
+              className="ui-btn ui-btn-accent-soft px-3.5 gap-1.5"
             >
-              {weekKey !== 'FIXED' ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void selectWeek('FIXED');
-                    }}
-                    className="ui-btn ui-btn-secondary px-3 gap-1.5"
-                  >
-                    <CalendarClock className="w-4 h-4 shrink-0" />
-                    <span>Set lịch cứng</span>
-                  </button>
+              <Save className="w-4 h-4 shrink-0" />
+              <span>Lưu lịch cứng</span>
+            </button>
 
-                  <button
-                    type="button"
-                    disabled={!canEditGrid || isSaving}
-                    onClick={() => {
-                      void executeCopyFromFixed();
-                    }}
-                    className="ui-btn ui-btn-accent-soft px-3 gap-1.5"
-                  >
-                    <Copy className="w-4 h-4 shrink-0" />
-                    <span>Áp dụng lịch cứng</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span
-                    className="text-[14px] font-semibold"
-                    style={{ color: 'var(--color-accent)' }}
-                  >
-                    Đang chỉnh Lịch cứng hàng tuần
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void selectWeek(fallbackIsoWeek);
-                    }}
-                    className="ui-btn ui-btn-secondary px-3 gap-1.5"
-                  >
-                    <RotateCcw className="w-4 h-4 shrink-0" />
-                    <span>Quay lại tuần {fallbackIsoWeek}</span>
-                  </button>
-                </>
-              )}
-
+            {fixedEntry && isDraftDifferentFromFixed && (
               <button
                 type="button"
-                aria-label="Giải thích tính năng lịch cứng"
-                aria-expanded={showFixedInfo}
-                aria-describedby={showFixedInfo ? 'fixed-schedule-help-popover' : undefined}
-                onPointerEnter={(e) => {
-                  if (e.pointerType === 'mouse') {
-                    setShowFixedInfo(true);
-                  }
+                disabled={!canEditGrid || isSaving}
+                onClick={() => {
+                  void executeCopyFromFixed();
                 }}
-                onPointerLeave={(e) => {
-                  if (e.pointerType === 'mouse') {
-                    setShowFixedInfo(false);
-                  }
-                }}
-                onClick={() => setShowFixedInfo((v) => !v)}
-                className="ui-icon-btn w-11 h-11 rounded-full shrink-0"
+                className="ui-btn ui-btn-secondary px-3.5 gap-1.5"
               >
-                <Info className="w-4 h-4" />
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Về lịch cứng</span>
               </button>
-
-              {showFixedInfo && (
-                <div
-                  id="fixed-schedule-help-popover"
-                  role="tooltip"
-                  className="absolute left-0 right-0 md:left-auto md:right-0 top-full mt-2 md:w-[340px] z-30 ui-toast p-3.5 text-[14px] leading-relaxed"
-                >
-                  {FIXED_SCHEDULE_HELP_TEXT}
-                </div>
-              )}
-            </div>
+            )}
           </div>
         )}
 
@@ -1080,7 +938,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                     border: '1.5px solid var(--color-accent)',
                   }}
                 />
-                <span>Rảnh (đi đánh được)</span>
+                <span>Rảnh</span>
               </span>
               <span
                 className="inline-flex items-center gap-1.5"
@@ -1093,16 +951,9 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                     border: '1.5px solid var(--border-strong)',
                   }}
                 />
-                <span>Bận ({draftBusySlots.length}/126 kíp)</span>
+                <span>Bận</span>
               </span>
             </div>
-
-            <span
-              className="text-[14px] tabular-nums"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Khung giờ: 06:00 – 24:00 (18 kíp/ngày)
-            </span>
           </div>
 
           {/* =================================================================

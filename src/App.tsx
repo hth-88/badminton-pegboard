@@ -1235,6 +1235,8 @@ export function App() {
         }}
         onUpgradeToCoHost={upgradeToCoHost}
         onUpdateRoomPin={updateRoomPin}
+        clubRole={clubSchedule.role}
+        onSwitchToViewMode={handleSwitchToViewMode}
       />
 
       {/* 6. POST-MATCH QUICK REVIEW & BET MODAL (ẩn với VIEWER) */}

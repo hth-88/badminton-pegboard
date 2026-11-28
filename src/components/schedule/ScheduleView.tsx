@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   Check,
@@ -29,7 +29,6 @@ import type {
   HeatmapSlot,
   ResolvedUiPermissions,
   SessionRoomRole,
-  WeekKey,
 } from '../../types/schedule';
 import { vibrateSuccess, vibrateWarning } from '../../utils/vibrate';
 import { StatusPill, UiEmptyState, UiModal } from '../ui/Primitives';
@@ -138,15 +137,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   }
 
   const weekDisplay = useMemo(() => formatWeekKeyDisplay(weekKey), [weekKey]);
+
+  // Lịch cứng không còn là "tuần" riêng để điều hướng: ngữ cảnh cũ lưu 'FIXED' → đưa về tuần hiện tại
+  useEffect(() => {
+    if (club && weekKey === 'FIXED') {
+      void selectWeek(currentIsoWeek);
+    }
+  }, [club, weekKey, currentIsoWeek, selectWeek]);
   const isWeekLocked = Boolean(club?.lockedWeeks?.includes(weekKey));
   const liveRooms = club?.activeRooms ?? [];
 
   const roleLabel =
-    uiPermissions.clubRole === 'CLUB_HOST'
-      ? 'Quản trị CLB'
-      : uiPermissions.clubRole === 'CLUB_MEMBER' && selectedMember
-        ? `Thành viên · ${selectedMember.name}`
-        : 'Khách xem lịch';
+    uiPermissions.clubRole === 'CLUB_HOST' ? 'Quản trị CLB' : 'Khách xem lịch';
+  // Thành viên đã chọn tên: khung chọn lịch bên dưới đã hiện tên → không lặp badge ở đầu trang
+  const showRoleBadge = uiPermissions.clubRole !== 'CLUB_MEMBER' || !selectedMember;
 
   const handleConnectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,7 +254,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       vibrateSuccess();
       setCopiedClubLink(true);
       setTimeout(() => setCopiedClubLink(false), 2000);
-      onShowToast?.('Đã sao chép link CLB');
+      onShowToast?.(`Đã chép link mời (${club.clubCode})`);
     } else {
       onShowToast?.(`Link CLB: ${link}`);
     }
@@ -317,6 +321,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </span>
               </button>
             )}
+            {club && (
+              <button
+                type="button"
+                onClick={() => {
+                  disconnectClub();
+                  setClubCodeInput('');
+                  onShowToast?.('Đã ngắt kết nối CLB trên thiết bị này.');
+                }}
+                title="Ngắt kết nối CLB (không ảnh hưởng phòng đánh hiện tại)"
+                className="ui-btn ui-btn-ghost min-h-[44px] px-2.5 text-[14px]"
+              >
+                <Unplug className="w-4 h-4 shrink-0" />
+                <span>Đổi CLB</span>
+              </button>
+            )}
             {isWeekLocked && (
               <StatusPill tone="warning">
                 <Lock className="w-3 h-3" />
@@ -324,22 +343,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </StatusPill>
             )}
           </div>
-          <p
-            className="text-[14px] mt-0.5"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Gom lịch bận 7 ngày × 18 kíp (06:00–24:00), tìm khung giờ vàng và chốt người vào Hàng chờ
-          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <StatusPill
-            tone={uiPermissions.clubRole === 'CLUB_HOST' ? 'accent' : 'neutral'}
-            className="max-w-[240px] sm:max-w-[320px]"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{roleLabel}</span>
-          </StatusPill>
+          {showRoleBadge && (
+            <StatusPill
+              tone={uiPermissions.clubRole === 'CLUB_HOST' ? 'accent' : 'neutral'}
+              className="max-w-[240px] sm:max-w-[320px]"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{roleLabel}</span>
+            </StatusPill>
+          )}
 
           {club && uiPermissions.clubRole !== 'CLUB_HOST' && (
             <button
@@ -615,57 +630,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     Tuần này
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextTarget: WeekKey =
-                      weekKey === 'FIXED' ? lastIsoWeekRefState : 'FIXED';
-                    void selectWeek(nextTarget);
-                  }}
-                  className={`ui-btn px-2.5 sm:px-3 text-[13px] sm:text-[14px] whitespace-nowrap ${
-                    weekKey === 'FIXED' ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
-                  }`}
-                >
-                  {weekKey === 'FIXED' ? 'Theo tuần' : 'Lịch cứng'}
-                </button>
-              </div>
-
-              {/* Chia sẻ link mời & Ngắt CLB */}
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleCopyClubLink();
-                  }}
-                  className="ui-btn ui-btn-secondary px-3 text-[13px] sm:text-[14px] whitespace-nowrap"
-                >
-                  {copiedClubLink ? (
-                    <>
-                      <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--color-accent)' }} />
-                      <span>Đã chép link</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4 shrink-0" />
-                      <span>Copy link mời</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    disconnectClub();
-                    setClubCodeInput('');
-                    onShowToast?.('Đã ngắt kết nối CLB trên thiết bị này.');
-                  }}
-                  title="Ngắt kết nối CLB (không ảnh hưởng phòng đánh hiện tại)"
-                  className="ui-btn ui-btn-ghost px-3"
-                >
-                  <Unplug className="w-4 h-4 shrink-0" />
-                  <span>Đổi CLB</span>
-                </button>
               </div>
             </div>
 

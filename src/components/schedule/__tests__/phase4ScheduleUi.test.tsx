@@ -21,7 +21,7 @@ import {
 } from '../../../types/schedule';
 import { ClubHostPanel } from '../ClubHostPanel';
 import { FinalizeBookingSheet } from '../FinalizeBookingSheet';
-import { FIXED_SCHEDULE_HELP_TEXT, MyScheduleEditor } from '../MyScheduleEditor';
+import { MyScheduleEditor } from '../MyScheduleEditor';
 import { ScheduleHeatmap } from '../ScheduleHeatmap';
 import { ScheduleView } from '../ScheduleView';
 import {
@@ -187,6 +187,7 @@ function makeMockSchedule(params?: {
     privateMetaMap: {},
     weeklySchedule: null,
     weekEntriesByMemberId,
+    rawWeekEntriesByMemberId: weekEntriesByMemberId,
     fixedEntriesByMemberId: {},
     submissionSummary: getScheduleSubmissionSummary(members, weekEntriesByMemberId),
     heatmapSlots,
@@ -718,21 +719,31 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(html).not.toContain('Có PIN');
     expect(html).not.toContain('Đặt PIN 4 số');
 
-    // Đổi tên FIXED sang Set lịch cứng & Áp dụng lịch cứng + nút ⓘ giải thích
-    expect(html).toContain('Set lịch cứng');
-    expect(html).toContain('Áp dụng lịch cứng');
+    // Stage E: chỉ còn 1 nút chính "Lưu lịch cứng"; không còn Set/Áp dụng lịch cứng, nút ⓘ, chú thích thừa
+    expect(html).toContain('Lưu lịch cứng');
+    expect(html).not.toContain('Set lịch cứng');
+    expect(html).not.toContain('Áp dụng lịch cứng');
+    expect(html).not.toContain('Về lịch cứng'); // chưa có FIXED nên không hiện nút phụ
     expect(html).not.toContain('Khai lịch FIXED');
     expect(html).not.toContain('Sửa mẫu FIXED');
-    expect(html).toContain('Giải thích tính năng lịch cứng');
+    expect(html).not.toContain('Giải thích tính năng lịch cứng');
+    expect(html).toContain('Chọn lịch');
+    expect(html).not.toContain('Tên của bạn trong CLB');
+    expect(html).not.toContain('Đã báo lịch tuần này');
+    expect(html).not.toContain('Khung giờ: 06:00');
+    expect(html).not.toContain('đi đánh được');
+    expect(html).not.toContain('/126 kíp');
     expect(hasNestedUiCard(html)).toBe(false);
 
-    // Trạng thái 1 của PIN (has_pin = false, ví dụ m2): hiển thị caption nhẹ "Chưa khóa lịch · Tạo PIN 4 số..."
+    // PIN: nút gọn cùng hàng tiêu đề "Chọn lịch" (m1 có PIN → Đã khóa PIN; m2 chưa có → Đặt PIN)
+    expect(html).toContain('Đã khóa PIN');
     const unpinnedSchedule = makeMockSchedule({ role: 'CLUB_MEMBER', selectedMemberId: 'm2' });
     const unpinnedHtml = renderToStaticMarkup(
       <MyScheduleEditor schedule={unpinnedSchedule} uiPermissions={perms} />
     );
-    expect(unpinnedHtml).toContain('Chưa khóa lịch');
-    expect(unpinnedHtml).toContain('Tạo PIN 4 số nếu muốn tránh sửa nhầm');
+    expect(unpinnedHtml).toContain('Đặt PIN');
+    expect(unpinnedHtml).not.toContain('Chưa khóa lịch');
+    expect(unpinnedHtml).not.toContain('Tạo PIN 4 số nếu muốn tránh sửa nhầm');
     expect(unpinnedHtml).not.toContain('Đặt PIN 4 số');
   });
 
@@ -790,13 +801,11 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     )[0];
     (m1Row.props.onClick as () => void)();
 
-    // 1.5 Bấm vào nút ⓘ -> hiện popover giải thích lịch cứng
+    // Stage E: không còn nút ⓘ giải thích lịch cứng
     const infoBtn = ui.findAll(
       (n) => n.type === 'button' && n.props['aria-label'] === 'Giải thích tính năng lịch cứng'
     )[0];
-    expect(infoBtn).toBeDefined();
-    (infoBtn.props.onClick as () => void)();
-    expect(ui.text()).toContain(FIXED_SCHEDULE_HELP_TEXT);
+    expect(infoBtn).toBeUndefined();
 
     // 1.4 Chạm vào ô giờ 07:00 – 08:00 khi m1 chưa mở khóa PIN -> chặn sửa & bật modal "Nhập PIN 4 số để chỉnh sửa lịch"
     const slot07Btn = ui.findAll(
@@ -1013,7 +1022,7 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostBusyRoomHtml).toContain('Tạo phòng LIVE mới gắn với CLB');
   });
 
-  it('1.3 & Host Panel — ScheduleView hiển thị pill "Mã CLB: CLB-TEST" (bấm copy link kèm toast "Đã sao chép link CLB"), mô tả 18 kíp và bảng quản trị CLUB_HOST', async () => {
+  it('1.3 & Host Panel — ScheduleView hiển thị pill "Mã CLB: CLB-TEST" (bấm copy link kèm toast "Đã chép link mời (CLB-TEST)"), mô tả 18 kíp và bảng quản trị CLUB_HOST', async () => {
     const guestSchedule = makeMockSchedule({ role: 'GUEST' });
     const guestPerms = resolveUiPermissions({
       roomRole: 'OFFLINE',
@@ -1050,7 +1059,9 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostViewHtml).toContain('Mã CLB:');
     expect(hostViewHtml).toContain('CLB-TEST');
     expect(hostViewHtml).not.toContain('>?club=CLB-TEST<');
-    expect(hostViewHtml).toContain('18 kíp');
+    expect(hostViewHtml).not.toContain('18 kíp');
+    expect(hostViewHtml).not.toContain('Copy link mời');
+    expect(hostViewHtml).not.toContain('Thành viên ·');
     expect(hostViewHtml).toContain('Lịch của tôi');
     expect(hostViewHtml).toContain('Tổng hợp &amp; Chốt sân');
     expect(hostViewHtml).toContain('Bảng điều khiển Quản trị CLB');
@@ -1060,7 +1071,7 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostViewHtml).toContain('Hiện thành viên đã ẩn (1)');
     expect(hasNestedUiCard(hostViewHtml)).toBe(false);
 
-    // Kiểm chứng bấm vào pill Mã CLB copy link ?club=CLB-TEST vào clipboard & gọi toast "Đã sao chép link CLB"
+    // Kiểm chứng bấm vào pill Mã CLB copy link ?club=CLB-TEST vào clipboard & gọi toast "Đã chép link mời (CLB-TEST)"
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     const prevNavigator = globalThis.navigator;
     const prevWindow = globalThis.window;
@@ -1101,7 +1112,7 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
       await Promise.resolve();
 
       expect(writeTextMock).toHaveBeenCalledWith('https://badminton.app/?club=CLB-TEST');
-      expect(onShowToast).toHaveBeenCalledWith('Đã sao chép link CLB');
+      expect(onShowToast).toHaveBeenCalledWith('Đã chép link mời (CLB-TEST)');
     } finally {
       Object.defineProperty(globalThis, 'window', {
         value: prevWindow,
@@ -1289,7 +1300,7 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
       )[0];
       await (copyPill.props.onClick as () => Promise<void>)();
       expect(execCopyMock).toHaveBeenCalledWith('copy');
-      expect(onToast).toHaveBeenCalledWith('Đã sao chép link CLB');
+      expect(onToast).toHaveBeenCalledWith('Đã chép link mời (CLB-TEST)');
     } finally {
       Object.defineProperty(globalThis, 'window', {
         value: prevWin,

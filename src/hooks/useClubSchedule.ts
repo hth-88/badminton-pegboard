@@ -20,6 +20,7 @@ import {
   getScheduleSubmissionSummary,
   isValidWeekKey,
   rankGoldenSlots,
+  resolveEffectiveWeekEntries,
   suggestTwoShifts,
   type CopyFixedMode,
   type ScheduleSubmissionSummary,
@@ -629,21 +630,33 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
     });
   }, [club, weekKey, weekEntriesByMemberId, fixedEntriesByMemberId]);
 
+  // Lịch hiệu lực = bản ghi riêng của tuần, fallback ảo sang FIXED (không ghi DB khi chỉ xem)
+  const effectiveWeekEntriesByMemberId = useMemo(
+    () =>
+      resolveEffectiveWeekEntries({
+        weekKey,
+        weekEntriesByMemberId,
+        fixedEntriesByMemberId,
+        activeMemberIds: activeMembers.map((m) => m.id),
+      }),
+    [weekKey, weekEntriesByMemberId, fixedEntriesByMemberId, activeMembers]
+  );
+
   const submissionSummary: ScheduleSubmissionSummary = useMemo(
-    () => getScheduleSubmissionSummary(members, weekEntriesByMemberId),
-    [members, weekEntriesByMemberId]
+    () => getScheduleSubmissionSummary(members, effectiveWeekEntriesByMemberId),
+    [members, effectiveWeekEntriesByMemberId]
   );
 
   const heatmapSlots: HeatmapSlot[] = useMemo(
     () =>
       computeHeatmap({
         members,
-        entriesByMemberId: weekEntriesByMemberId,
+        entriesByMemberId: effectiveWeekEntriesByMemberId,
         durationHours,
         minPlayersPerShift:
           club?.settings.minPlayersPerShift ?? DEFAULT_CLUB_SETTINGS.minPlayersPerShift,
       }),
-    [members, weekEntriesByMemberId, durationHours, club]
+    [members, effectiveWeekEntriesByMemberId, durationHours, club]
   );
 
   const goldenSlots: HeatmapSlot[] = useMemo(
@@ -656,12 +669,12 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
       suggestTwoShifts({
         heatmapSlots,
         members,
-        entriesByMemberId: weekEntriesByMemberId,
+        entriesByMemberId: effectiveWeekEntriesByMemberId,
         minPlayersPerShift:
           club?.settings.minPlayersPerShift ?? DEFAULT_CLUB_SETTINGS.minPlayersPerShift,
         limit: 5,
       }),
-    [heatmapSlots, members, weekEntriesByMemberId, club]
+    [heatmapSlots, members, effectiveWeekEntriesByMemberId, club]
   );
 
   // ===========================================================================
@@ -1788,7 +1801,10 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
     rosterWithPrivateMeta,
     privateMetaMap,
     weeklySchedule,
-    weekEntriesByMemberId,
+    /** Lịch hiệu lực của tuần đang xem (đã kế thừa ảo FIXED cho người chưa có dòng riêng) */
+    weekEntriesByMemberId: effectiveWeekEntriesByMemberId,
+    /** Chỉ các dòng thực sự có trong DB của tuần đang xem */
+    rawWeekEntriesByMemberId: weekEntriesByMemberId,
     fixedEntriesByMemberId,
     submissionSummary,
     heatmapSlots,

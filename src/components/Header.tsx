@@ -229,7 +229,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onSwitchToViewMode}
               title="Chuyển sang chế độ Xem"
               aria-label="Chuyển sang chế độ Xem"
-              className="ui-btn ui-btn-secondary w-11 md:w-auto px-0 md:px-3 rounded-xl md:rounded-full shrink-0"
+              className="hidden sm:inline-flex ui-btn ui-btn-secondary w-11 md:w-auto px-0 md:px-3 rounded-xl md:rounded-full shrink-0"
             >
               <Eye className="w-4 h-4 shrink-0" />
               <span className="hidden md:inline text-[13px]">Chuyển sang chế độ Xem</span>
@@ -295,7 +295,7 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={!canUndo}
                 title="Hoàn tác (Undo)"
                 aria-label="Hoàn tác (Undo)"
-                className="ui-icon-btn w-11 h-11"
+                className={`${canUndo ? '' : 'hidden sm:inline-flex '}ui-icon-btn w-11 h-11`}
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -319,7 +319,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={handleQuickToggleTheme}
             title={isCurrentlyDark ? 'Chuyển sang chế độ Sáng' : 'Chuyển sang chế độ Tối'}
             aria-label={isCurrentlyDark ? 'Chuyển sang chế độ Sáng' : 'Chuyển sang chế độ Tối'}
-            className="ui-icon-btn w-11 h-11"
+            className="hidden sm:inline-flex ui-icon-btn w-11 h-11"
           >
             {isCurrentlyDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -560,7 +560,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Wake Lock inside Settings for Mobile convenience */}
+          {/* Wake Lock inside Settings (mobile: nút Header đã ẩn) */}
           {wakeLockSupported && (
             <div className="ui-tile p-4 flex items-center justify-between gap-3">
               <div>

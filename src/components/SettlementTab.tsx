@@ -1780,7 +1780,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                                 className="w-4 h-4 shrink-0"
                                 style={{ color: 'var(--color-accent)' }}
                               />
-                              <span>QR / Chuyển khoản</span>
+                              <span>Chuyển khoản</span>
                             </button>
                           )}
                         </div>
@@ -1855,7 +1855,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                                     className="w-4 h-4 shrink-0"
                                     style={{ color: 'var(--color-accent)' }}
                                   />
-                                  <span>QR / Chuyển khoản</span>
+                                  <span>Chuyển khoản</span>
                                 </button>
                               ) : (
                                 <span style={{ color: 'var(--text-muted)' }}>—</span>

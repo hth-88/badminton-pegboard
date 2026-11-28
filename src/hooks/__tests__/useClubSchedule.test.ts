@@ -315,17 +315,8 @@ describe('Phase 2 — useClubSchedule Hook & Realtime Integration', () => {
         club: makeMockClub('CLB-T35'),
         members,
         weekEntries: initialEntries,
-        fixedEntries: [
-          {
-            id: 'f4',
-            clubCode: 'CLB-T35',
-            weekKey: 'FIXED',
-            memberId: 'uuid-4',
-            busySlots: ['0-19'],
-            note: 'Bận T2 tối',
-            updatedAt: '2026-11-01T00:00:00Z',
-          },
-        ],
+        fixedEntries: [],
+
       },
       error: null,
       errorCode: null,
@@ -715,7 +706,10 @@ describe('Phase 2 — useClubSchedule Hook & Realtime Integration', () => {
       scheduleId: 'sched-w48-1',
     });
 
-    expect(harness.getResult().submissionSummary.submittedCount).toBe(0);
+    // uuid-1 mất dòng tuần nên kế thừa ảo từ FIXED (vẫn tính đã báo, không có dòng thật trong DB)
+    expect(harness.getResult().rawWeekEntriesByMemberId['uuid-1']).toBeUndefined();
+    expect(harness.getResult().weekEntriesByMemberId['uuid-1']?.busySlots).toEqual(['1-19']);
+    expect(harness.getResult().submissionSummary.submittedCount).toBe(1);
     // Lịch FIXED không bị xóa nhầm!
     expect(harness.getResult().fixedEntriesByMemberId['uuid-1']?.id).toBe('sched-fixed-1');
 
