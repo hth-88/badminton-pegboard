@@ -24,6 +24,8 @@ import { FinalizeBookingSheet } from '../FinalizeBookingSheet';
 import { MyScheduleEditor } from '../MyScheduleEditor';
 import { ScheduleHeatmap } from '../ScheduleHeatmap';
 import { ScheduleView } from '../ScheduleView';
+import { CourtCard } from '../../CourtCard';
+import { QueueTab } from '../../QueueTab';
 import {
   buildBookingSheetGroups,
   buildFreshSessionWithPlayers,
@@ -713,7 +715,12 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(html).toContain('23:00 – 24:00');
     expect(html).not.toContain('Mở rộng sáng sớm');
 
-    // Bộ chọn thành viên mới: hiện RankBadge, Đã báo, icon khóa, TUYỆT ĐỐI không có <select> thô hay chữ "Có PIN" / "Đặt PIN 4 số"
+    // Stage F: rút gọn nhãn nút & bỏ dòng thứ 3 bận/rảnh trên 7 nút chọn thứ
+    expect(html).toContain('Thêm thành viên');
+    expect(html).not.toContain('Thêm tên mới');
+    expect(html).not.toContain('>2 bận<');
+    expect(html).toContain('Cập nhật');
+    expect(html).not.toContain('Cập nhật lịch tuần');
     expect(html).toContain('ui-rank-badge');
     expect(html).toContain('Đã báo');
     expect(html).not.toContain('Có PIN');
@@ -879,39 +886,103 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostUi.getNodeText(hostSlot09After)).toContain('Bận');
   });
 
-  it('ScheduleHeatmap: hiển thị đầy đủ từ 6h sáng, không còn nút Mở rộng sáng sớm và chỉ dùng class đơn sắc ui-heatmap-*', () => {
-    const schedule = makeMockSchedule({ role: 'CLUB_MEMBER' });
-    const html = renderToStaticMarkup(
-      <ScheduleHeatmap schedule={schedule} onSelectHeatmapSlot={() => {}} />
+  it('ScheduleHeatmap Stage F: hiển thị đầy đủ từ 6h sáng, khối duy nhất Gợi ý xếp buổi (2 buổi | 3 buổi) đóng gọn mặc định, ẩn Đưa vào buổi với thành viên thường & khi < 4 người', () => {
+    const memberSchedule = makeMockSchedule({ role: 'CLUB_MEMBER' });
+    const memberHtml = renderToStaticMarkup(
+      <ScheduleHeatmap schedule={memberSchedule} onSelectHeatmapSlot={() => {}} />
     );
 
-    expect(html).toContain('1h');
-    expect(html).toContain('1.5h');
-    expect(html).toContain('2h');
-    expect(html).toContain('3h');
-    expect(html).toContain('6h–8h');
-    expect(html).not.toContain('Mở rộng sáng sớm');
-    expect(html).toContain('Top khung giờ vàng');
-    expect(html).toContain('Gợi ý chia 2 ca tối ưu');
-    expect(html).toContain('ui-heatmap-4');
-    // Tuyệt đối không dùng màu cầu vồng Tailwind
-    expect(html).not.toMatch(/bg-(emerald|rose|amber|blue|violet|indigo|cyan|purple)-/);
-  });
+    expect(memberHtml).toContain('1h');
+    expect(memberHtml).toContain('1.5h');
+    expect(memberHtml).toContain('2h');
+    expect(memberHtml).toContain('3h');
+    expect(memberHtml).toContain('6h–8h');
+    expect(memberHtml).not.toContain('Mở rộng sáng sớm');
+    expect(memberHtml).toContain('Gợi ý xếp buổi');
+    expect(memberHtml).toContain('2 buổi');
+    expect(memberHtml).toContain('3 buổi');
+    expect(memberHtml).not.toContain('Top khung giờ vàng');
+    expect(memberHtml).not.toContain('Gợi ý chia 2 ca tối ưu');
+    // Mặc định đóng gọn: chưa bung buổi gợi ý
+    expect(memberHtml).not.toContain('Đưa vào buổi');
+    expect(memberHtml).toContain('ui-heatmap-4');
+    expect(memberHtml).not.toMatch(/bg-(emerald|rose|amber|blue|violet|indigo|cyan|purple)-/);
 
-  it('ScheduleHeatmap Stage B: 2 card cao bằng nhau, nút 1 chạm Đưa vào buổi và thông báo chưa cần chia 2 ca', () => {
-    const schedule = makeMockSchedule({ role: 'CLUB_HOST' });
-    const html = renderToStaticMarkup(
-      <ScheduleHeatmap schedule={schedule} onSelectHeatmapSlot={() => {}} />
+    // Tương tác mở 2 buổi / 3 buổi và bấm lại để thu gọn cho CLUB_HOST
+    const hostSchedule = makeMockSchedule({ role: 'CLUB_HOST' });
+    const onSelectSlot = vi.fn();
+    const hostUi = createInteractiveTreeHarness(ScheduleHeatmap, {
+      schedule: hostSchedule,
+      onSelectHeatmapSlot: onSelectSlot,
+    });
+
+    expect(hostUi.text()).not.toContain('Đưa vào buổi');
+
+    const btn2 = hostUi.findAll(
+      (n) => n.type === 'button' && hostUi.getNodeText(n) === '2 buổi'
+    )[0];
+    const btn3 = hostUi.findAll(
+      (n) => n.type === 'button' && hostUi.getNodeText(n) === '3 buổi'
+    )[0];
+
+    // Bấm 2 buổi -> bung đúng 2 dòng kèm nút Đưa vào buổi cho Host
+    (btn2.props.onClick as () => void)();
+    expect(
+      hostUi.findAll((n) => n.type === 'button' && hostUi.getNodeText(n) === 'Đưa vào buổi')
+    ).toHaveLength(2);
+
+    // Chuyển sang 3 buổi -> bung đúng 3 dòng kèm nút Đưa vào buổi
+    (btn3.props.onClick as () => void)();
+    const pickButtons3 = hostUi.findAll(
+      (n) => n.type === 'button' && hostUi.getNodeText(n) === 'Đưa vào buổi'
     );
+    expect(pickButtons3).toHaveLength(3);
+    (pickButtons3[0].props.onClick as () => void)();
+    expect(onSelectSlot).toHaveBeenCalledTimes(1);
 
-    expect(html).toContain('items-stretch');
-    expect(html).not.toContain('items-start"');
-    expect(html).toContain('Đưa vào buổi');
-    expect(html).toContain('Xem tất cả (');
-    expect(html).toContain('khung giờ)');
-    // Mock: 4/4 người rảnh toàn tuần -> đã có khung phủ 100%
-    expect(html).toContain('Cả nhóm đã có khung giờ rảnh chung (4/4) — chưa cần chia 2 ca');
-    expect(html).toContain('Tìm 2 buổi khác ngày trong tuần');
+    // Bấm lại nút 3 buổi đang chọn -> thu gọn hoàn toàn
+    const btn3Active = hostUi.findAll(
+      (n) => n.type === 'button' && hostUi.getNodeText(n) === '3 buổi'
+    )[0];
+    (btn3Active.props.onClick as () => void)();
+    expect(hostUi.text()).not.toContain('Đưa vào buổi');
+
+    // Với thành viên thường: bấm 2 buổi vẫn xem được khung giờ gợi ý nhưng KHÔNG hiện nút Đưa vào buổi
+    const memberUi = createInteractiveTreeHarness(ScheduleHeatmap, {
+      schedule: memberSchedule,
+      onSelectHeatmapSlot: () => {},
+    });
+    const memberBtn2 = memberUi.findAll(
+      (n) => n.type === 'button' && memberUi.getNodeText(n) === '2 buổi'
+    )[0];
+    (memberBtn2.props.onClick as () => void)();
+    expect(memberUi.text()).toContain('/4 người');
+    expect(memberUi.text()).not.toContain('Đưa vào buổi');
+
+    // Khi < 4 người nộp lịch: chỉ hiện đúng thông báo ngắn và KHÔNG hiện nút Đưa vào buổi
+    const underMinSchedule = makeMockSchedule({ role: 'CLUB_HOST' });
+    const onlyTwoEntries = {
+      m1: underMinSchedule.weekEntriesByMemberId.m1,
+      m2: underMinSchedule.weekEntriesByMemberId.m2,
+    };
+    underMinSchedule.heatmapSlots = computeHeatmap({
+      members: underMinSchedule.members,
+      entriesByMemberId: onlyTwoEntries,
+      durationHours: 2,
+      minPlayersPerShift: 4,
+    });
+    const underMinUi = createInteractiveTreeHarness(ScheduleHeatmap, {
+      schedule: underMinSchedule,
+      onSelectHeatmapSlot: () => {},
+    });
+    const underBtn2 = underMinUi.findAll(
+      (n) => n.type === 'button' && underMinUi.getNodeText(n) === '2 buổi'
+    )[0];
+    (underBtn2.props.onClick as () => void)();
+    expect(underMinUi.text()).toContain(
+      'Không đủ người xếp lịch (cần tối thiểu 4 người/buổi)'
+    );
+    expect(underMinUi.text()).not.toContain('Đưa vào buổi');
   });
 
   it('FinalizeBookingSheet: phân tách Rảnh trọn buổi & Bận 1 kíp, ẩn nút chốt với thành viên thường và mở đủ 3 kịch bản cho CLUB_HOST', () => {
@@ -1063,7 +1134,8 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostViewHtml).not.toContain('Copy link mời');
     expect(hostViewHtml).not.toContain('Thành viên ·');
     expect(hostViewHtml).toContain('Lịch của tôi');
-    expect(hostViewHtml).toContain('Tổng hợp &amp; Chốt sân');
+    expect(hostViewHtml).toContain('>Tổng hợp<');
+    expect(hostViewHtml).not.toContain('Tổng hợp &amp; Chốt sân');
     expect(hostViewHtml).toContain('Bảng điều khiển Quản trị CLB');
     expect(hostViewHtml).toContain('Thành viên tự thêm tên');
     expect(hostViewHtml).toContain('Khóa sổ tuần 2026-W48');
@@ -1168,14 +1240,14 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(stopPropagationSpy).toHaveBeenCalledTimes(1);
     expect(editorUi.text()).toContain('Nhập PIN 4 số để chỉnh sửa lịch');
 
-    // Hủy modal dải quét rồi bấm nút "Cập nhật lịch tuần" -> nhập PIN -> gặp lỗi mạng -> hiện lỗi trong modal
+    // Hủy modal dải quét rồi bấm nút "Cập nhật" -> nhập PIN -> gặp lỗi mạng -> hiện lỗi trong modal
     const cancelBtn = editorUi.findAll(
       (n) => n.type === 'button' && editorUi.getNodeText(n) === 'Hủy'
     )[0];
     (cancelBtn.props.onClick as () => void)();
 
     const submitBtn = editorUi.findAll(
-      (n) => n.type === 'button' && editorUi.getNodeText(n).includes('Cập nhật lịch tuần')
+      (n) => n.type === 'button' && editorUi.getNodeText(n) === 'Cập nhật'
     )[0];
     (submitBtn.props.onClick as () => void)();
     expect(editorUi.text()).toContain('Nhập PIN 4 số để chỉnh sửa lịch');
@@ -1314,6 +1386,170 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
       });
       Object.defineProperty(globalThis, 'document', {
         value: prevDoc,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it('Stage F — CourtCard & QueueTab: xóa micro-copy thừa, gọn sân trống đủ người, đồng bộ số đếm Hàng chờ và khóa đồng bộ CLB', async () => {
+    const baseState = createInitialSessionState();
+    const samplePlayers: Player[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `p${i + 1}`,
+      name: i === 0 ? 'Minh Trí' : `Khách ${i + 1}`,
+      sex: 'M',
+      rank: 'tb',
+      status: 'ACTIVE',
+      assignedPool: 'ALL',
+      gamesPlayed: 0,
+      virtualGamesOffset: 0,
+      waitStreak: 0,
+      lastPlayedAt: 0,
+      singlesCount: 0,
+      noSingles: false,
+      joinedAt: 1000 + i,
+    }));
+
+    const readyCourt: typeof baseState.courts[number] = {
+      ...baseState.courts[0],
+      currentMatch: null,
+      nextUp: {
+        type: 'DOUBLES',
+        slots: ['p1', 'p2', 'p3', 'p4'],
+        slotSource: [null, null, null, null],
+      },
+    };
+    const courtState = {
+      ...baseState,
+      players: samplePlayers,
+      courts: [readyCourt, ...baseState.courts.slice(1)],
+    };
+
+    const courtHtml = renderToStaticMarkup(
+      <CourtCard
+        court={readyCourt}
+        state={courtState}
+        onStartMatch={() => {}}
+        onEndMatch={() => {}}
+        onEndAndStartMatch={() => {}}
+        onSuggestNextUp={() => {}}
+        onSetNextUpSlot={() => {}}
+        onClearNextUp={() => {}}
+        onRearrangeNextUp={() => {}}
+        onSwapPlayers={() => {}}
+        onUpdateCourt={() => {}}
+        onSnoozeAutoSingles={() => {}}
+        onResumePlayer={() => {}}
+        onTriggerUndoToast={() => {}}
+      />
+    );
+
+    expect(courtHtml).not.toContain('Chạm ô bên dưới hoặc bấm Gợi ý để xếp lượt');
+    expect(courtHtml).not.toContain('Sẵn sàng bấm bắt đầu trận mới');
+    expect(courtHtml).toContain('Đủ 4/4 người');
+    expect(courtHtml).toContain('Bắt đầu trận trên');
+
+    // QueueTab: 6 người ACTIVE, trong đó Sân 2 đang đánh Đơn 2 người (p5, p6) -> 4 đang chờ · 2 trên sân
+    const playingCourts = [
+      readyCourt,
+      {
+        ...baseState.courts[1],
+        isActive: true,
+        currentMatch: {
+          id: 'm_live',
+          type: 'SINGLES' as const,
+          team1: ['p5'],
+          team2: ['p6'],
+          slotSource: {},
+          startedAt: 1000,
+        },
+      },
+    ];
+
+    const onEditRank = vi.fn();
+    const onUpdateClubMemberRank = vi.fn().mockResolvedValue({ ok: true });
+    const onAddClubMember = vi.fn().mockResolvedValue({ ok: true });
+
+    // 1. Khi kết nối CLB với quyền CLUB_HOST: đồng bộ sửa trình cho thành viên CLB, giữ phạm vi phòng đánh cho khách lẻ
+    const prevLocalStorage = globalThis.localStorage;
+    const memStore: Record<string, string> = {
+      'badminton_club_roster:CLB-TEST': JSON.stringify([
+        {
+          id: 'uuid-minh-tri',
+          clubCode: 'CLB-TEST',
+          name: 'Minh Trí',
+          gender: 'M',
+          rank: 'tb',
+          rankScore: 10,
+          noSingles: false,
+          hasPin: false,
+          isActive: true,
+          authUserId: null,
+          createdAt: '2026-11-01T00:00:00Z',
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ]),
+    };
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (k: string) => memStore[k] ?? null,
+        setItem: (k: string, v: string) => {
+          memStore[k] = v;
+        },
+        removeItem: (k: string) => {
+          delete memStore[k];
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const queueUi = createInteractiveTreeHarness(QueueTab, {
+        players: samplePlayers,
+        courts: playingCourts,
+        onAddPlayer: () => {},
+        onAddPlayers: () => {},
+        onPausePlayer: () => {},
+        onResumePlayer: () => {},
+        onEditRank,
+        onUpdatePlayer: () => {},
+        onRemovePlayer: () => {},
+        onAddRule: () => {},
+        onRemoveRule: () => {},
+        clubCode: 'CLB-TEST',
+        isClubHost: true,
+        onAddClubMember,
+        onUpdateClubMemberRank,
+      });
+
+      const queueText = queueUi.text();
+      expect(queueText).not.toContain('Ưu tiên người đợi lâu nhất và đánh ít trận nhất');
+      expect(queueText).not.toContain('Danh sách chờ (6)');
+      expect(queueText).toContain('4 đang chờ');
+      expect(queueText).toContain('2 trên sân');
+      expect(queueText).toContain('Sẵn sàng (6)');
+      expect(queueText).toContain('Chọn nhiều');
+
+      // CLUB_HOST tăng trình cho Minh Trí (thành viên CLB) -> cập nhật cả phòng đánh lẫn CLB Supabase
+      const upTriBtn = queueUi.findAll(
+        (n) => n.type === 'button' && n.props['aria-label'] === 'Tăng trình độ Minh Trí'
+      )[0];
+      (upTriBtn.props.onClick as () => void)();
+      expect(onEditRank).toHaveBeenCalledWith('p1', 'tb+');
+      expect(onUpdateClubMemberRank).toHaveBeenCalledWith('uuid-minh-tri', 'tb+');
+
+      // CLUB_HOST mở modal 12 bậc trình cho khách lẻ (Khách 2) -> chỉ cập nhật phòng đánh, KHÔNG gọi RPC CLB
+      onUpdateClubMemberRank.mockClear();
+      const upGuestBtn = queueUi.findAll(
+        (n) => n.type === 'button' && n.props['aria-label'] === 'Tăng trình độ Khách 2'
+      )[0];
+      (upGuestBtn.props.onClick as () => void)();
+      expect(onEditRank).toHaveBeenCalledWith('p2', 'tb+');
+      expect(onUpdateClubMemberRank).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: prevLocalStorage,
         configurable: true,
         writable: true,
       });

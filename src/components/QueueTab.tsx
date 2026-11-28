@@ -140,7 +140,8 @@ export const QueueTab: React.FC<QueueTabProps> = ({
 
   // '' = ép đọc Sổ CLB local (roster:local), không bị trộn với CLB đang active
   const rosterCode = clubCode ?? '';
-  const canDeleteFromClub = !clubCode || isClubHost;
+  const canManageClub = !clubCode || isClubHost;
+  const canDeleteFromClub = canManageClub;
   const [clubRoster, setClubRoster] = useState<ClubMember[]>(() => getClubRoster(rosterCode));
   const [lastSyncedRosterKey, setLastSyncedRosterKey] = useState<string | undefined>(
     clubRosterSyncKey
@@ -213,6 +214,13 @@ export const QueueTab: React.FC<QueueTabProps> = ({
     noSingles?: boolean;
   }): Promise<boolean> => {
     if (clubCode) {
+      if (!isClubHost) {
+        vibrateWarning();
+        alert(
+          `Đang kết nối CLB ${clubCode}: chỉ Quản trị CLB (Host CLB) mới lưu thêm thành viên vào Sổ CLB.`
+        );
+        return false;
+      }
       if (!onAddClubMember) return false;
       const res = await onAddClubMember({
         name: member.name,
@@ -232,38 +240,49 @@ export const QueueTab: React.FC<QueueTabProps> = ({
     return true;
   };
 
-  const syncRankToRoster = (name: string, rank: BadmintonRank) => {
+  const syncRankToRoster = async (name: string, rank: BadmintonRank): Promise<boolean> => {
     if (!clubCode) {
-      syncClubMemberRank(name, rank, '');
-      setClubRoster(getClubRoster(rosterCode));
-      return true;
+      const updated = syncClubMemberRank(name, rank, '');
+      if (updated) {
+        setClubRoster(getClubRoster(rosterCode));
+      }
+      return updated;
     }
-    // CLB Cloud: chỉ Host CLB được sửa trình độ thành viên (RPC)
+    // CLB Cloud: chỉ đồng bộ sang club_members trên Supabase khi là CLUB_HOST và người chơi thuộc CLB.
+    // Người chơi lẻ/khách hoặc khi không phải CLUB_HOST: giữ nguyên phạm vi phòng đánh, không tạo local lệch pha.
     const target = clubRoster.find(
       (m) => m.name.trim().toLowerCase() === name.trim().toLowerCase()
     );
     if (!isClubHost || !target || !onUpdateClubMemberRank) return false;
-    void onUpdateClubMemberRank(target.id, rank).then((res) => {
-      if (!res.ok) reportClubError(res.error);
-    });
+    const res = await onUpdateClubMemberRank(target.id, rank);
+    if (!res.ok) {
+      reportClubError(res.error);
+      return false;
+    }
+    setClubRoster(getClubRoster(rosterCode));
     return true;
   };
 
   const handleToggleClubMember = (player: Player) => {
     const isMember = isClubMember(player.name, clubRoster);
+    if (clubCode && !isClubHost) {
+      vibrateWarning();
+      alert(
+        isMember
+          ? `"${player.name}" đã có trong Sổ CLB ${clubCode}. Chỉ Quản trị CLB (Host CLB) mới cập nhật được Sổ CLB.`
+          : `Đang kết nối CLB ${clubCode}: chỉ Quản trị CLB (Host CLB) mới lưu người chơi vào Sổ CLB.`
+      );
+      return;
+    }
     if (isMember) {
-      if (clubCode && !isClubHost) {
-        alert(`"${player.name}" đã có trong Sổ CLB. Chỉ Host CLB mới cập nhật được trình độ.`);
-        return;
-      }
       if (
         window.confirm(
           `"${player.name}" đang là thành viên trong Sổ CLB.\nBạn có muốn cập nhật trình độ hiện tại (${RANK_METADATA[player.rank].code}) vào Sổ CLB không?`
         )
       ) {
-        if (syncRankToRoster(player.name, player.rank)) {
-          vibrateSuccess();
-        }
+        void syncRankToRoster(player.name, player.rank).then((ok) => {
+          if (ok) vibrateSuccess();
+        });
       }
     } else {
       void addMemberToRoster({
@@ -302,7 +321,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
     onEditRank(playerId, rank);
     const p = players.find((pl) => pl.id === playerId);
     if (p) {
-      syncRankToRoster(p.name, rank);
+      void syncRankToRoster(p.name, rank);
     }
   };
 
@@ -450,6 +469,10 @@ export const QueueTab: React.FC<QueueTabProps> = ({
     }
   }
 
+  // Khớp 1-1 với badge waitingCount trên BottomNav (số người ACTIVE đang chờ ngoài sân)
+  const waitingOffCourtCount = activePlayers.filter((p) => !playingPlayerIds.has(p.id)).length;
+  const playingActiveCount = activePlayers.length - waitingOffCourtCount;
+
   const handleAddSinglePlayer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
@@ -521,7 +544,6 @@ export const QueueTab: React.FC<QueueTabProps> = ({
           >
             <Users className="w-4 h-4 shrink-0" />
             <span>Danh sách chờ</span>
-            <span className="text-[12px] tabular-nums opacity-75">({players.length})</span>
           </button>
 
           <button
@@ -575,56 +597,30 @@ export const QueueTab: React.FC<QueueTabProps> = ({
       ) : (
         <>
       {/* Page Header & Actions */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h2
-              className="text-[20px] font-bold tracking-[-0.02em]"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              Hàng chờ
-            </h2>
-            <StatusPill tone="neutral">
-              <span className="tabular-nums">{players.length} người</span>
-            </StatusPill>
-          </div>
-          <p
-            className="text-[14px] mt-1"
-            style={{ color: 'var(--text-secondary)' }}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h2
+            className="text-[20px] font-bold tracking-[-0.02em]"
+            style={{ color: 'var(--text-primary)' }}
           >
-            Ưu tiên người đợi lâu nhất và đánh ít trận nhất
-          </p>
+            Hàng chờ
+          </h2>
+          <StatusPill tone="accent">
+            <span className="tabular-nums">{waitingOffCourtCount} đang chờ</span>
+          </StatusPill>
+          {playingActiveCount > 0 && (
+            <StatusPill tone="neutral">
+              <span className="tabular-nums">{playingActiveCount} trên sân</span>
+            </StatusPill>
+          )}
         </div>
 
         {!isViewer && (
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            {players.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBulkMode((prev) => !prev);
-                  if (isBulkMode) {
-                    setSelectedPlayerIds(new Set());
-                  }
-                }}
-                title="Chọn nhiều người để tạm nghỉ hoặc rút hàng loạt"
-                className={`ui-btn px-2.5 sm:px-3.5 text-[13px] sm:text-[14px] whitespace-nowrap ${isBulkMode ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
-                  }`}
-              >
-                <CheckSquare className="w-4 h-4 shrink-0" />
-                <span>Chọn nhiều</span>
-                {selectedPlayerIds.size > 0 && (
-                  <span className="tabular-nums font-bold">
-                    ({selectedPlayerIds.size})
-                  </span>
-                )}
-              </button>
-            )}
-
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => handleOpenAddModal('ROSTER')}
-              className="ui-btn ui-btn-secondary px-2.5 sm:px-3.5 text-[13px] sm:text-[14px] whitespace-nowrap"
+              className="ui-btn ui-btn-secondary px-3 sm:px-3.5 text-[14px] whitespace-nowrap justify-center"
             >
               <Star
                 className="w-4 h-4 shrink-0"
@@ -636,7 +632,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModal('SINGLE')}
-              className="ui-btn ui-btn-primary px-3 sm:px-4 rounded-full text-[13px] sm:text-[14px] whitespace-nowrap"
+              className="ui-btn ui-btn-primary px-3.5 sm:px-4 rounded-full text-[14px] whitespace-nowrap justify-center"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
               <span>Thêm khách</span>
@@ -676,11 +672,39 @@ export const QueueTab: React.FC<QueueTabProps> = ({
       {(filteredActivePlayers.length > 0 || !normalizedQueueSearch) && (
       <section className="space-y-2.5">
         <div
-          className="flex items-center justify-between px-1 text-[13px] font-semibold"
+          className="flex items-center justify-between gap-2 px-1"
           style={{ color: 'var(--text-muted)' }}
         >
-          <span>SẴN SÀNG ({filteredActivePlayers.length})</span>
-          <span>{isViewer ? 'TRÌNH · TRẬN' : 'TRÌNH ĐỘ & THAO TÁC'}</span>
+          <span className="text-[13px] font-semibold tabular-nums">
+            Sẵn sàng ({filteredActivePlayers.length})
+          </span>
+
+          {!isViewer && players.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setIsBulkMode((prev) => !prev);
+                if (isBulkMode) {
+                  setSelectedPlayerIds(new Set());
+                }
+              }}
+              title="Chọn nhiều người để tạm nghỉ hoặc rút hàng loạt"
+              className={`ui-btn px-3 text-[13px] whitespace-nowrap ${isBulkMode ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
+                }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+              <span>Chọn nhiều</span>
+              {selectedPlayerIds.size > 0 && (
+                <span className="tabular-nums font-bold">
+                  ({selectedPlayerIds.size})
+                </span>
+              )}
+            </button>
+          ) : (
+            <span className="text-[13px] font-semibold">
+              {isViewer ? 'TRÌNH · TRẬN' : 'TRÌNH ĐỘ & THAO TÁC'}
+            </span>
+          )}
         </div>
 
         {filteredActivePlayers.length === 0 ? (
@@ -1246,17 +1270,19 @@ export const QueueTab: React.FC<QueueTabProps> = ({
                   >
                     Bỏ chọn
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRosterAddInline(!showRosterAddInline)}
-                    className="ui-btn ui-btn-accent-soft min-h-[36px] px-3 text-[13px]"
-                  >
-                    {showRosterAddInline ? 'Đóng' : '+ Thêm vào Sổ'}
-                  </button>
+                  {canManageClub && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRosterAddInline(!showRosterAddInline)}
+                      className="ui-btn ui-btn-accent-soft min-h-[36px] px-3 text-[13px]"
+                    >
+                      {showRosterAddInline ? 'Đóng' : '+ Thêm vào Sổ'}
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {showRosterAddInline && (
+              {showRosterAddInline && canManageClub && (
                 <form
                   onSubmit={(e) => void handleAddMemberToRoster(e)}
                   className="ui-tile p-4 space-y-3"
@@ -1703,7 +1729,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
                   type="button"
                   onClick={() => {
                     vibrateSuccess();
-                    onEditRank(pickerPlayer.id, r);
+                    handleEditRankAndSync(pickerPlayer.id, r);
                     setPickerPlayer(null);
                   }}
                   className="min-h-[60px] p-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 transition tabular-nums"

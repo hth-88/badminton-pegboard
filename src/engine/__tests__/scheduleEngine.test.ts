@@ -22,11 +22,14 @@ import {
   findFullCoverageSlot,
   getTimeOfDayBucket,
   getTimePriority,
+  getWeeklySessionTimePriority,
+  MIN_SESSION_PLAYERS,
   rankGoldenSlots,
   setDayBusySlots,
   shiftIsoWeekKey,
   suggestTwoShifts,
-   toggleBusySlot,
+  suggestWeeklySessions,
+  toggleBusySlot,
   TOTAL_WEEKLY_SLOTS,
   isInheritedFixedEntry,
   resolveEffectiveWeekEntries,
@@ -868,4 +871,197 @@ describe('Phase 2 — Pure Schedule Engine (src/engine/scheduleEngine.ts)', () =
       expect(slot?.submittedCount).toBe(2);
       expect(slot?.fullFreeMemberIds).toEqual(['m2']);
     });
-  });});
+  });
+
+  describe('8. Stage F — suggestWeeklySessions (2 buổi / 3 buổi khác ngày, minPlayers = 4)', () => {
+    const onlyFreeOn = (allowed: ScheduleSlotKey[]): ScheduleSlotKey[] => {
+      const allowSet = new Set(allowed);
+      return buildAllSlotKeys().filter((k) => !allowSet.has(k));
+    };
+
+    const buildFreeHeatmap = (
+      freeByMember: Record<string, ScheduleSlotKey[]>,
+      durationHours: 1 | 1.5 | 2 | 3 = 2
+    ) => {
+      const members = Object.keys(freeByMember).map((id) => makeMember(id, id.toUpperCase()));
+      const entries: Record<string, MemberScheduleEntry> = {};
+      for (const [id, free] of Object.entries(freeByMember)) {
+        entries[id] = makeScheduleEntry(id, onlyFreeOn(free));
+      }
+      return computeHeatmap({
+        members,
+        entriesByMemberId: entries,
+        durationHours,
+        minPlayersPerShift: MIN_SESSION_PLAYERS,
+      });
+    };
+
+    it('trả về trạng thái INSUFFICIENT_PLAYERS khi < 4 người hoặc không đủ số ngày đạt >= 4 người', () => {
+      expect(MIN_SESSION_PLAYERS).toBe(4);
+
+      // 3 người rảnh trọn tuần (< 4) -> thiếu người cho cả 2 buổi và 3 buổi
+      const members3 = [makeMember('m1', 'M1'), makeMember('m2', 'M2'), makeMember('m3', 'M3')];
+      const entries3 = {
+        m1: makeScheduleEntry('m1', []),
+        m2: makeScheduleEntry('m2', []),
+        m3: makeScheduleEntry('m3', []),
+      };
+      const heatmap3 = computeHeatmap({ members: members3, entriesByMemberId: entries3, durationHours: 2 });
+
+      const res2Under = suggestWeeklySessions(heatmap3, 2);
+      expect(res2Under).toEqual({
+        status: 'INSUFFICIENT_PLAYERS',
+        sessionCount: 2,
+        minPlayers: 4,
+        sessions: [],
+        uniqueMemberIds: [],
+        unionCount: 0,
+        totalParticipations: 0,
+      });
+
+      const res3Under = suggestWeeklySessions(heatmap3, 3);
+      expect(res3Under.status).toBe('INSUFFICIENT_PLAYERS');
+      expect(res3Under.sessions).toEqual([]);
+
+      // Có 4 người nhưng chỉ rảnh duy nhất Thứ 3 (nhiều khung giờ trong cùng T3) -> không đủ 2 ngày khác nhau!
+      const onlyTueSlots: ScheduleSlotKey[] = ['1-18', '1-19', '1-20', '1-21'];
+      const heatmapOneDay = buildFreeHeatmap({
+        m1: onlyTueSlots,
+        m2: onlyTueSlots,
+        m3: onlyTueSlots,
+        m4: onlyTueSlots,
+      });
+      expect(suggestWeeklySessions(heatmapOneDay, 2).status).toBe('INSUFFICIENT_PLAYERS');
+
+      // Có đúng 2 ngày đạt >= 4 người (T3 & T6) -> đủ cho 2 buổi nhưng thiếu cho 3 buổi
+      const twoDaysSlots: ScheduleSlotKey[] = ['1-19', '1-20', '4-19', '4-20'];
+      const heatmapTwoDays = buildFreeHeatmap({
+        m1: twoDaysSlots,
+        m2: twoDaysSlots,
+        m3: twoDaysSlots,
+        m4: twoDaysSlots,
+      });
+      const ok2 = suggestWeeklySessions(heatmapTwoDays, 2);
+      expect(ok2.status).toBe('OK');
+      expect(ok2.sessions).toHaveLength(2);
+      expect(ok2.sessions.map((s) => s.dayOfWeek)).toEqual([1, 4]);
+
+      const insufficient3 = suggestWeeklySessions(heatmapTwoDays, 3);
+      expect(insufficient3.status).toBe('INSUFFICIENT_PLAYERS');
+      expect(insufficient3.sessions).toEqual([]);
+    });
+
+    it('luôn gợi ý đủ 2 buổi và 3 buổi khác ngày kể cả khi cả nhóm đã có khung rảnh chung 100%, ưu tiên cách đều ngày', () => {
+      const nowSpy = vi.spyOn(Date, 'now');
+      const randSpy = vi.spyOn(Math, 'random');
+
+      try {
+        const members = Array.from({ length: 6 }, (_, i) => makeMember(`m${i + 1}`, `M${i + 1}`));
+        const entries: Record<string, MemberScheduleEntry> = {};
+        for (const m of members) {
+          entries[m.id] = makeScheduleEntry(m.id, []); // Rảnh 100% cả tuần
+        }
+        const heatmap = computeHeatmap({ members, entriesByMemberId: entries, durationHours: 2 });
+
+        const sug2 = suggestWeeklySessions(heatmap, 2);
+        expect(sug2.status).toBe('OK');
+        expect(sug2.sessions).toHaveLength(2);
+        expect(new Set(sug2.sessions.map((s) => s.dayOfWeek)).size).toBe(2);
+        expect(sug2.unionCount).toBe(6);
+        expect(sug2.totalParticipations).toBe(12);
+        // Cả 2 buổi đều chọn khung giờ vàng 17h–22h và cách đều 3–4 ngày (T2 & T6 -> [0, 4])
+        for (const s of sug2.sessions) {
+          expect(s.startHour).toBeGreaterThanOrEqual(17);
+          expect(s.startHour).toBeLessThan(22);
+        }
+        expect(sug2.sessions[1].dayOfWeek - sug2.sessions[0].dayOfWeek).toBeGreaterThanOrEqual(3);
+
+        const sug3 = suggestWeeklySessions(heatmap, 3);
+        expect(sug3.status).toBe('OK');
+        expect(sug3.sessions).toHaveLength(3);
+        expect(new Set(sug3.sessions.map((s) => s.dayOfWeek)).size).toBe(3);
+        expect(sug3.unionCount).toBe(6);
+        expect(sug3.totalParticipations).toBe(18);
+        // Cách đều chuẩn T2 · T4 · T6 ([0, 2, 4]), không có 2 ngày liên tiếp
+        expect(sug3.sessions.map((s) => s.dayOfWeek)).toEqual([0, 2, 4]);
+
+        expect(nowSpy).toHaveBeenCalledTimes(0);
+        expect(randSpy).toHaveBeenCalledTimes(0);
+      } finally {
+        nowSpy.mockRestore();
+        randSpy.mockRestore();
+      }
+    });
+
+    it('chấm điểm đúng thứ tự ưu tiên: (1) union > (2) sum > (3) giờ vàng 17h–22h > chiều 13h–17h > sáng 6h–12h > (4) tránh 2 ngày liên tiếp', () => {
+      // Kiểm chứng bậc giờ: 17h–22h > 13h–17h > 6h–12h
+      expect(getWeeklySessionTimePriority(19)).toBeGreaterThan(getWeeklySessionTimePriority(14));
+      expect(getWeeklySessionTimePriority(14)).toBeGreaterThan(getWeeklySessionTimePriority(8));
+      expect(getWeeklySessionTimePriority(8)).toBeGreaterThan(getWeeklySessionTimePriority(22));
+
+      // A. (1) union thắng (2) sum:
+      // - T2 19h {m1..m5} (5) + T5 19h {m1..m5} (5) -> union = 5, sum = 10
+      // - T2 19h + T6 19h {m4,m5,m7,m8} -> union = 7, sum = 9
+      // - T3 19h {m1,m2,m3,m6} (4) + T6 19h {m4,m5,m7,m8} (4) -> union = 8, sum = 8 => PHẢI THẮNG!
+      const hmUnionVsSum = buildFreeHeatmap(
+        {
+          m1: ['0-19', '3-19', '1-19'],
+          m2: ['0-19', '3-19', '1-19'],
+          m3: ['0-19', '3-19', '1-19'],
+          m4: ['0-19', '3-19', '4-19'],
+          m5: ['0-19', '3-19', '4-19'],
+          m6: ['1-19'],
+          m7: ['4-19'],
+          m8: ['4-19'],
+        },
+        1
+      );
+      const bestUnion = suggestWeeklySessions(hmUnionVsSum, 2);
+      expect(bestUnion.status).toBe('OK');
+      expect(bestUnion.unionCount).toBe(8);
+      expect(bestUnion.totalParticipations).toBe(8);
+      expect(bestUnion.sessions.map((s) => s.dayOfWeek)).toEqual([1, 4]);
+
+      // B. (2) sum thắng (3) giờ vàng khi cùng union = 6:
+      // - T2 sáng 8h có 6 người {m1..m6} + T5 sáng 8h có 6 người {m1..m6} -> union = 6, sum = 12
+      // - T3 tối 19h có 4 người {m1..m4} + T6 tối 19h có 4 người {m3..m6} -> union = 6, sum = 8
+      const hmSumVsTime = buildFreeHeatmap(
+        {
+          m1: ['0-8', '3-8', '1-19'],
+          m2: ['0-8', '3-8', '1-19'],
+          m3: ['0-8', '3-8', '1-19', '4-19'],
+          m4: ['0-8', '3-8', '1-19', '4-19'],
+          m5: ['0-8', '3-8', '4-19'],
+          m6: ['0-8', '3-8', '4-19'],
+        },
+        1
+      );
+      const bestSum = suggestWeeklySessions(hmSumVsTime, 2);
+      expect(bestSum.unionCount).toBe(6);
+      expect(bestSum.totalParticipations).toBe(12);
+      expect(bestSum.sessions.map((s) => `${s.dayOfWeek}-${s.startHour}`)).toEqual(['0-8', '3-8']);
+
+      // C. (3) Giờ vàng 17h–22h > chiều 13h–17h > sáng 6h–12h khi hòa union & sum:
+      const sameSlots: ScheduleSlotKey[] = ['0-7', '0-14', '0-19', '3-7', '3-14', '3-19'];
+      const hmTime = buildFreeHeatmap(
+        { m1: sameSlots, m2: sameSlots, m3: sameSlots, m4: sameSlots },
+        1
+      );
+      const bestTime = suggestWeeklySessions(hmTime, 2);
+      expect(bestTime.sessions.map((s) => `${s.dayOfWeek}-${s.startHour}`)).toEqual([
+        '0-19',
+        '3-19',
+      ]);
+
+      // D. (4) Tránh 2 ngày liên tiếp khi hòa union, sum & bậc giờ:
+      // Chỉ mở T2 (0), T3 (1), CN (6) cùng giờ 19h cho 4 người -> chọn [T2, CN] hoặc [T3, CN], KHÔNG chọn [T2, T3]
+      const spacingSlots: ScheduleSlotKey[] = ['0-19', '1-19', '6-19'];
+      const hmSpacing = buildFreeHeatmap(
+        { m1: spacingSlots, m2: spacingSlots, m3: spacingSlots, m4: spacingSlots },
+        1
+      );
+      const bestSpacing = suggestWeeklySessions(hmSpacing, 2);
+      expect(bestSpacing.sessions.map((s) => s.dayOfWeek)).toEqual([1, 6]);
+    });
+  });
+});

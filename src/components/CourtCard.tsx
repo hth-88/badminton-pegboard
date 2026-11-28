@@ -614,16 +614,13 @@ export const CourtCard: React.FC<CourtCardProps> = ({
     );
   };
 
-  // Consistent card height for both Host and Viewer so every court in the grid matches identically
-  const cardMinHeight = isViewer ? 'min-h-[476px]' : 'min-h-[612px]';
-
   return (
     <article
-      className={`h-full flex flex-col overflow-hidden transition-colors ${cardMinHeight} ${isPlaying
+      className={`h-full flex flex-col overflow-hidden transition-colors ${isPlaying
         ? 'ui-card-active'
         : court.isActive
           ? 'ui-card'
-          : 'ui-card-disabled'
+          : 'ui-card-disabled min-h-[260px]'
         }`}
     >
       {/* 1. COURT HEADER (Fixed 64px height) */}
@@ -959,142 +956,146 @@ export const CourtCard: React.FC<CourtCardProps> = ({
               </div>
             )}
 
-            {/* FIXED-HEIGHT MATCH STAGE (158px across 4-player, 2-player, and empty states) */}
+            {/* MATCH STAGE OR COMPACT EMPTY STATE */}
             {court.currentMatch ? (
-              <div className="h-[158px] flex flex-col justify-between">
-                <div className="h-[20px] grid grid-cols-[1fr_24px_1fr] items-center gap-2">
-                  <span
-                    className="text-[12px] font-semibold uppercase tracking-[0.04em]"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Đội 1
-                  </span>
-                  <span
-                    className="text-[11px] font-bold text-center"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    VS
-                  </span>
-                  <span
-                    className="text-[12px] font-semibold uppercase tracking-[0.04em] text-right"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Đội 2
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-[1fr_1px_1fr] gap-2.5 items-stretch">
-                  <div className="flex flex-col gap-2 min-w-0">
-                    {court.currentMatch.team1.map((pid, idx) => (
-                      <div key={pid} className="min-w-0">
-                        {renderCurrentPlayerSlot(pid, () =>
-                          setSlotSheetTarget({
-                            target: 'CURRENT',
-                            team: 1,
-                            index: idx,
-                            baseLineup: court.currentMatch!,
-                          })
-                        )}
-                      </div>
-                    ))}
-                    {court.currentMatch.team1.length < 2 && renderSpacerSlot()}
+              <>
+                <div className="h-[158px] flex flex-col justify-between">
+                  <div className="h-[20px] grid grid-cols-[1fr_24px_1fr] items-center gap-2">
+                    <span
+                      className="text-[12px] font-semibold uppercase tracking-[0.04em]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Đội 1
+                    </span>
+                    <span
+                      className="text-[11px] font-bold text-center"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      VS
+                    </span>
+                    <span
+                      className="text-[12px] font-semibold uppercase tracking-[0.04em] text-right"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Đội 2
+                    </span>
                   </div>
 
-                  <div className="ui-court-divider my-2" aria-hidden="true" />
+                  <div className="grid grid-cols-[1fr_1px_1fr] gap-2.5 items-stretch">
+                    <div className="flex flex-col gap-2 min-w-0">
+                      {court.currentMatch.team1.map((pid, idx) => (
+                        <div key={pid} className="min-w-0">
+                          {renderCurrentPlayerSlot(pid, () =>
+                            setSlotSheetTarget({
+                              target: 'CURRENT',
+                              team: 1,
+                              index: idx,
+                              baseLineup: court.currentMatch!,
+                            })
+                          )}
+                        </div>
+                      ))}
+                      {court.currentMatch.team1.length < 2 && renderSpacerSlot()}
+                    </div>
 
-                  <div className="flex flex-col gap-2 min-w-0">
-                    {court.currentMatch.team2.map((pid, idx) => (
-                      <div key={pid} className="min-w-0">
-                        {renderCurrentPlayerSlot(pid, () =>
-                          setSlotSheetTarget({
-                            target: 'CURRENT',
-                            team: 2,
-                            index: idx,
-                            baseLineup: court.currentMatch!,
-                          })
-                        )}
-                      </div>
-                    ))}
-                    {court.currentMatch.team2.length < 2 && renderSpacerSlot()}
+                    <div className="ui-court-divider my-2" aria-hidden="true" />
+
+                    <div className="flex flex-col gap-2 min-w-0">
+                      {court.currentMatch.team2.map((pid, idx) => (
+                        <div key={pid} className="min-w-0">
+                          {renderCurrentPlayerSlot(pid, () =>
+                            setSlotSheetTarget({
+                              target: 'CURRENT',
+                              team: 2,
+                              index: idx,
+                              baseLineup: court.currentMatch!,
+                            })
+                          )}
+                        </div>
+                      ))}
+                      {court.currentMatch.team2.length < 2 && renderSpacerSlot()}
+                    </div>
                   </div>
                 </div>
+
+                <div className="h-[28px] flex items-center justify-between gap-2 text-[13px] min-w-0">
+                  {(() => {
+                    const desc = describeLineup(court.currentMatch, state);
+                    const toneColor =
+                      desc.label === 'Cân kèo'
+                        ? 'var(--color-accent)'
+                        : desc.label === 'Lệch nhẹ'
+                          ? 'var(--color-warning)'
+                          : 'var(--color-danger)';
+
+                    return (
+                      <>
+                        <span
+                          className="inline-flex items-center gap-1.5 font-semibold shrink-0"
+                          style={{ color: toneColor }}
+                        >
+                          {desc.label === 'Cân kèo' ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>{desc.label}</span>
+                        </span>
+                        <span
+                          className="tabular-nums truncate"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          Chênh {desc.diff}đ ({desc.team1Skill} vs {desc.team2Skill})
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
+              </>
+            ) : isNextUpComplete(safeNextUp) ? (
+              <div className="ui-tile min-h-[44px] px-3.5 py-2 flex items-center justify-between gap-2">
+                {blockedPlayerPlayingElsewhere ? (
+                  <span
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold truncate"
+                    style={{ color: 'var(--color-danger)' }}
+                    title={`Không thể bắt đầu: ${blockedPlayerPlayingElsewhere.playerName} đang đánh ở ${blockedPlayerPlayingElsewhere.courtName}`}
+                  >
+                    <AlertOctagon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {blockedPlayerPlayingElsewhere.playerName} đang ở{' '}
+                      {blockedPlayerPlayingElsewhere.courtName}
+                    </span>
+                  </span>
+                ) : (
+                  <span
+                    className="text-[14px] font-semibold truncate"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {court.name} sẵn sàng
+                  </span>
+                )}
+                <StatusPill tone={blockedPlayerPlayingElsewhere ? 'warning' : 'accent'}>
+                  <span className="tabular-nums">
+                    Đủ {maxNextCount}/{maxNextCount} người
+                  </span>
+                </StatusPill>
               </div>
             ) : (
-              <div className="ui-tile h-[158px] px-4 flex flex-col items-center justify-center text-center gap-1.5">
-                <p
-                  className="text-[15px] font-semibold"
+              <div className="ui-tile px-4 py-4 flex items-center justify-between gap-2">
+                <span
+                  className="text-[14px] font-semibold truncate"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {court.name} đang sẵn sàng
-                </p>
-                <p
-                  className="text-[14px] truncate max-w-full"
+                  {isViewer ? 'Chưa có trận đang diễn ra' : `${court.name} đang sẵn sàng`}
+                </span>
+                <span
+                  className="text-[13px] tabular-nums shrink-0"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  {isNextUpComplete(court.nextUp)
-                    ? `Đã đủ ${maxNextCount}/${maxNextCount} người sắp vào sân`
-                    : `Cần ${maxNextCount} người ở lượt kế tiếp`}
-                </p>
+                  Cần {maxNextCount} người
+                </span>
               </div>
             )}
-
-            {/* FIXED-HEIGHT BALANCE / STATUS BAR (28px single line) */}
-            <div className="h-[28px] flex items-center justify-between gap-2 text-[13px] min-w-0">
-              {court.currentMatch ? (
-                (() => {
-                  const desc = describeLineup(court.currentMatch, state);
-                  const toneColor =
-                    desc.label === 'Cân kèo'
-                      ? 'var(--color-accent)'
-                      : desc.label === 'Lệch nhẹ'
-                        ? 'var(--color-warning)'
-                        : 'var(--color-danger)';
-
-                  return (
-                    <>
-                      <span
-                        className="inline-flex items-center gap-1.5 font-semibold shrink-0"
-                        style={{ color: toneColor }}
-                      >
-                        {desc.label === 'Cân kèo' ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
-                        )}
-                        <span>{desc.label}</span>
-                      </span>
-                      <span
-                        className="tabular-nums truncate"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        Chênh {desc.diff}đ ({desc.team1Skill} vs {desc.team2Skill})
-                      </span>
-                    </>
-                  );
-                })()
-              ) : blockedPlayerPlayingElsewhere ? (
-                <span
-                  className="inline-flex items-center gap-1.5 font-semibold truncate"
-                  style={{ color: 'var(--color-danger)' }}
-                  title={`Không thể bắt đầu: ${blockedPlayerPlayingElsewhere.playerName} đang đánh ở ${blockedPlayerPlayingElsewhere.courtName}`}
-                >
-                  <AlertOctagon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">
-                    {blockedPlayerPlayingElsewhere.playerName} đang ở{' '}
-                    {blockedPlayerPlayingElsewhere.courtName}
-                  </span>
-                </span>
-              ) : (
-                <span
-                  className="truncate"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {isViewer
-                    ? 'Chưa có trận đang diễn ra'
-                    : 'Chạm ô bên dưới hoặc bấm Gợi ý để xếp lượt'}
-                </span>
-              )}
-            </div>
 
             {/* HOST ACTION CONTROLS (Hidden completely for VIEWER) */}
             {!isViewer && (
@@ -1189,31 +1190,17 @@ export const CourtCard: React.FC<CourtCardProps> = ({
                     </div>
                   </>
                 ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={
-                        !isNextUpComplete(court.nextUp) || !!blockedPlayerPlayingElsewhere
-                      }
-                      onClick={handleStartNextUpClick}
-                      className="ui-btn ui-btn-primary w-full h-[48px] rounded-full text-[15px]"
-                    >
-                      <Play className="w-4 h-4 fill-current shrink-0" />
-                      <span className="truncate">Bắt đầu trận trên {court.name}</span>
-                    </button>
-
-                    {/* Reserved 44px row keeps Next Up section baseline identical to active courts */}
-                    <div className="h-[44px] flex items-center justify-center">
-                      <span
-                        className="text-[13px] truncate"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {isNextUpComplete(court.nextUp) && !blockedPlayerPlayingElsewhere
-                          ? 'Sẵn sàng bấm bắt đầu trận mới'
-                          : 'Đội hình lượt kế tiếp sẽ vào sân ngay khi bấm bắt đầu'}
-                      </span>
-                    </div>
-                  </>
+                  <button
+                    type="button"
+                    disabled={
+                      !isNextUpComplete(safeNextUp) || !!blockedPlayerPlayingElsewhere
+                    }
+                    onClick={handleStartNextUpClick}
+                    className="ui-btn ui-btn-primary w-full h-[48px] rounded-full text-[15px]"
+                  >
+                    <Play className="w-4 h-4 fill-current shrink-0" />
+                    <span className="truncate">Bắt đầu trận trên {court.name}</span>
+                  </button>
                 )}
 
                 {court.currentMatch &&
@@ -1232,7 +1219,7 @@ export const CourtCard: React.FC<CourtCardProps> = ({
           </div>
 
           {/* 3. BOTTOM SECTION: NEXT UP (Fixed geometry across Doubles & Singles) */}
-          <div className="pt-3.5 border-t ui-divider space-y-2.5">
+          <div className="mt-auto pt-3.5 border-t ui-divider space-y-2.5">
             {/* Next Up Header (Fixed 44px touch height) */}
             <div className="min-h-[44px] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">

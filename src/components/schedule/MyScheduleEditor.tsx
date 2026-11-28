@@ -846,7 +846,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
               className="ui-btn ui-btn-secondary px-3.5 shrink-0 self-start sm:self-auto"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
-              <span>Thêm tên mới</span>
+              <span>Thêm thành viên</span>
             </button>
           )}
         </div>
@@ -903,7 +903,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
           title="Chọn tên của bạn để bắt đầu tô lịch"
           description={
             uiPermissions.canSelfRegisterMember
-              ? 'Chọn tên từ danh sách thành viên CLB hoặc bấm "Thêm tên mới" nếu bạn lần đầu tham gia.'
+              ? 'Chọn tên từ danh sách thành viên CLB hoặc bấm "Thêm thành viên" nếu bạn lần đầu tham gia.'
               : 'Chọn tên của bạn trong danh sách CLB để khai báo khung giờ bận tuần này.'
           }
           action={
@@ -917,7 +917,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                 className="ui-btn ui-btn-primary rounded-full px-5"
               >
                 <UserPlus className="w-4 h-4 shrink-0" />
-                <span>Tự thêm tên vào CLB</span>
+                <span>Thêm thành viên</span>
               </button>
             ) : undefined
           }
@@ -968,7 +968,6 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
             >
               {SCHEDULE_DAYS.map((day) => {
                 const isSelected = selectedDay === day;
-                const dayBusy = busyCountByDay[day];
                 const dateLabel = weekDisplay.dayDateLabels[day];
                 return (
                   <button
@@ -977,7 +976,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                     role="tab"
                     aria-selected={isSelected}
                     onClick={() => setSelectedDay(day)}
-                    className="min-h-[54px] rounded-xl flex flex-col items-center justify-center px-1 py-1.5 transition-colors"
+                    className="min-h-[48px] rounded-xl flex flex-col items-center justify-center px-1 py-1.5 transition-colors"
                     style={{
                       backgroundColor: isSelected
                         ? 'var(--color-accent)'
@@ -993,14 +992,6 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                         {dateLabel}
                       </span>
                     )}
-                    <span
-                      className="text-[12px] tabular-nums font-semibold leading-tight mt-0.5"
-                      style={{
-                        opacity: dayBusy > 0 ? 1 : 0.45,
-                      }}
-                    >
-                      {dayBusy > 0 ? `${dayBusy} bận` : 'Rảnh'}
-                    </span>
                   </button>
                 );
               })}
@@ -1281,7 +1272,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                     }}
                     className="ui-btn ui-btn-secondary px-4"
                   >
-                    <span>Hoàn tác nháp</span>
+                    <span>Hoàn tác</span>
                   </button>
                 )}
 
@@ -1300,8 +1291,8 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
                       : weekKey === 'FIXED'
                         ? 'Lưu lịch cứng'
                         : savedEntry
-                          ? 'Cập nhật lịch tuần'
-                          : 'Nộp lịch tuần này'}
+                          ? 'Cập nhật'
+                          : 'Nộp lịch'}
                   </span>
                 </button>
               </div>
@@ -1336,7 +1327,7 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
               className="ui-btn ui-btn-secondary w-full justify-center"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
-              <span>Chưa có tên? Thêm tên mới vào CLB</span>
+              <span>Thêm thành viên</span>
             </button>
           ) : undefined
         }

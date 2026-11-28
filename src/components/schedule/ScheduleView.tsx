@@ -673,7 +673,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             )}
           </div>
 
-          {/* Segmented Control 2 chế độ chính: Lịch của tôi | Tổng hợp & Chốt sân */}
+          {/* Segmented Control 2 chế độ chính: Lịch của tôi | Tổng hợp */}
           <div
             role="tablist"
             aria-label="Chế độ xem Lịch tuần"
@@ -684,7 +684,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               role="tab"
               aria-selected={activeMode === 'my_schedule'}
               onClick={() => setActiveMode('my_schedule')}
-              className="min-h-[44px] px-2 sm:px-3 rounded-xl text-[13px] sm:text-[14px] font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
+              className="min-h-[44px] min-w-0 px-2 sm:px-3 rounded-xl text-[14px] font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-colors overflow-hidden"
               style={{
                 backgroundColor:
                   activeMode === 'my_schedule'
@@ -706,7 +706,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       : 'var(--text-secondary)',
                 }}
               />
-              <span>Lịch của tôi</span>
+              <span className="truncate">Lịch của tôi</span>
             </button>
 
             <button
@@ -714,7 +714,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               role="tab"
               aria-selected={activeMode === 'heatmap'}
               onClick={() => setActiveMode('heatmap')}
-              className="min-h-[44px] px-2 sm:px-3 rounded-xl text-[13px] sm:text-[14px] font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
+              className="min-h-[44px] min-w-0 px-2 sm:px-3 rounded-xl text-[14px] font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-colors overflow-hidden"
               style={{
                 backgroundColor:
                   activeMode === 'heatmap'
@@ -736,9 +736,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       : 'var(--text-secondary)',
                 }}
               />
-              <span>Tổng hợp & Chốt sân</span>
+              <span className="truncate">Tổng hợp</span>
               <span
-                className="text-[12px] tabular-nums px-2 py-0.5 rounded-full"
+                className="text-[12px] tabular-nums px-2 py-0.5 rounded-full shrink-0"
                 style={{
                   backgroundColor: 'var(--color-accent-soft)',
                   color: 'var(--color-accent)',
@@ -759,6 +759,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           ) : (
             <ScheduleHeatmap
               schedule={schedule}
+              uiPermissions={uiPermissions}
               onSelectHeatmapSlot={(slot, preselectedMemberIds, shiftLabel) =>
                 setSelectedBookingState({ slot, preselectedMemberIds, shiftLabel })
               }
