@@ -33,12 +33,14 @@ import type { useClubSchedule } from '../../hooks/useClubSchedule';
 import type { BadmintonRank, Sex } from '../../types/badminton';
 import type { ResolvedUiPermissions } from '../../types/schedule';
 import { vibrateSuccess, vibrateWarning } from '../../utils/vibrate';
+import { normalizeSearchText } from '../../utils/searchText';
 import {
   GenderDot,
   GenderToggleButton,
   StatusPill,
   UiModal,
 } from '../ui/Primitives';
+import { SearchInput } from '../ui/SearchInput';
 
 export interface ClubHostPanelProps {
   schedule: ReturnType<typeof useClubSchedule>;
@@ -96,6 +98,15 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
         : rosterWithPrivateMeta.filter((m) => m.isActive !== false),
     [rosterWithPrivateMeta, showInactive]
   );
+
+  const [memberSearch, setMemberSearch] = useState('');
+  const normalizedMemberSearch = normalizeSearchText(memberSearch).trim();
+  const filteredRoster = useMemo(() => {
+    if (!normalizedMemberSearch) return visibleRoster;
+    return visibleRoster.filter((member) =>
+      normalizeSearchText(member.name).includes(normalizedMemberSearch)
+    );
+  }, [visibleRoster, normalizedMemberSearch]);
 
   if (!club || uiPermissions.clubRole !== 'CLUB_HOST') {
     return null;
@@ -566,8 +577,32 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
               )}
             </div>
 
+            <SearchInput
+              value={memberSearch}
+              onChange={setMemberSearch}
+              placeholder="Tìm thành viên theo tên..."
+            />
+
             <div className="space-y-2">
-              {visibleRoster.map((member) => {
+              {filteredRoster.length === 0 ? (
+                <div className="ui-tile py-6 px-4 text-center space-y-2.5">
+                  <p className="text-[14px]" style={{ color: 'var(--text-muted)' }}>
+                    {normalizedMemberSearch
+                      ? 'Không tìm thấy thành viên phù hợp.'
+                      : 'Chưa có thành viên nào trong danh sách.'}
+                  </p>
+                  {normalizedMemberSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMemberSearch('')}
+                      className="ui-btn ui-btn-secondary min-h-[44px] px-4 text-[14px]"
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredRoster.map((member) => {
                 const isInactive = member.isActive === false;
                 const rankIdx = ORDERED_RANKS.indexOf(member.rank);
                 const effScore = formatSkillScore(
@@ -724,7 +759,8 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
           </div>
         </div>

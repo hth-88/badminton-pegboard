@@ -30,6 +30,7 @@ import {
 } from '../engine/skillConfig';
 import { sortPlayersByWaitPriority } from '../engine/matchmaker';
 import { vibrateSuccess, vibrateWarning } from '../utils/vibrate';
+import { normalizeSearchText } from '../utils/searchText';
 import { parsePasteLines } from '../utils/parsePasteLines';
 import {
   type ClubMember,
@@ -49,6 +50,7 @@ import {
   UiEmptyState,
   UiModal,
 } from './ui/Primitives';
+import { SearchInput } from './ui/SearchInput';
 
 interface QueueTabProps {
   players: Player[];
@@ -155,6 +157,8 @@ export const QueueTab: React.FC<QueueTabProps> = ({
   const [rosterNewName, setRosterNewName] = useState('');
   const [rosterNewSex, setRosterNewSex] = useState<Sex>('M');
   const [rosterNewRank, setRosterNewRank] = useState<BadmintonRank>('tb');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [rosterSearch, setRosterSearch] = useState('');
 
   const [profileModalMember, setProfileModalMember] = useState<ClubMember | null>(null);
   const [profileNotesInput, setProfileNotesInput] = useState('');
@@ -192,6 +196,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
       }
     });
     setSelectedRosterIds(initialSelected);
+    setRosterSearch('');
     setAddMode(mode);
     setShowAddModal(true);
   };
@@ -414,6 +419,29 @@ export const QueueTab: React.FC<QueueTabProps> = ({
     return players.filter((p) => p.status === 'PAUSED');
   }, [players]);
 
+  const normalizedQueueSearch = normalizeSearchText(queueSearch).trim();
+  const filteredActivePlayers = useMemo(() => {
+    if (!normalizedQueueSearch) return activePlayers;
+    return activePlayers.filter((p) =>
+      normalizeSearchText(p.name).includes(normalizedQueueSearch)
+    );
+  }, [activePlayers, normalizedQueueSearch]);
+
+  const filteredPausedPlayers = useMemo(() => {
+    if (!normalizedQueueSearch) return pausedPlayers;
+    return pausedPlayers.filter((p) =>
+      normalizeSearchText(p.name).includes(normalizedQueueSearch)
+    );
+  }, [pausedPlayers, normalizedQueueSearch]);
+
+  const normalizedRosterSearch = normalizeSearchText(rosterSearch).trim();
+  const filteredClubRoster = useMemo(() => {
+    if (!normalizedRosterSearch) return clubRoster;
+    return clubRoster.filter((m) =>
+      normalizeSearchText(m.name).includes(normalizedRosterSearch)
+    );
+  }, [clubRoster, normalizedRosterSearch]);
+
   const playingPlayerIds = new Set<string>();
   for (const c of courts) {
     if (c.isActive && c.currentMatch) {
@@ -569,7 +597,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
         </div>
 
         {!isViewer && (
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             {players.length > 0 && (
               <button
                 type="button"
@@ -580,7 +608,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
                   }
                 }}
                 title="Chọn nhiều người để tạm nghỉ hoặc rút hàng loạt"
-                className={`ui-btn px-3.5 ${isBulkMode ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
+                className={`ui-btn px-2.5 sm:px-3.5 text-[13px] sm:text-[14px] whitespace-nowrap ${isBulkMode ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
                   }`}
               >
                 <CheckSquare className="w-4 h-4 shrink-0" />
@@ -596,7 +624,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModal('ROSTER')}
-              className="ui-btn ui-btn-secondary px-3.5"
+              className="ui-btn ui-btn-secondary px-2.5 sm:px-3.5 text-[13px] sm:text-[14px] whitespace-nowrap"
             >
               <Star
                 className="w-4 h-4 shrink-0"
@@ -608,7 +636,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModal('SINGLE')}
-              className="ui-btn ui-btn-primary px-4 rounded-full"
+              className="ui-btn ui-btn-primary px-3 sm:px-4 rounded-full text-[13px] sm:text-[14px] whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
               <span>Thêm khách</span>
@@ -617,17 +645,45 @@ export const QueueTab: React.FC<QueueTabProps> = ({
         )}
       </div>
 
+      {players.length > 0 && (
+        <SearchInput
+          value={queueSearch}
+          onChange={setQueueSearch}
+          placeholder="Tìm người đang chờ hoặc tạm nghỉ..."
+        />
+      )}
+
+      {normalizedQueueSearch &&
+      filteredActivePlayers.length === 0 &&
+      filteredPausedPlayers.length === 0 ? (
+        <UiEmptyState
+          icon={<Users className="w-6 h-6" />}
+          title="Không tìm thấy người chơi"
+          description={`Không có người chơi nào khớp "${queueSearch.trim()}".`}
+          action={
+            <button
+              type="button"
+              onClick={() => setQueueSearch('')}
+              className="ui-btn ui-btn-secondary min-h-[44px] px-4 text-[14px]"
+            >
+              Xóa bộ lọc
+            </button>
+          }
+        />
+      ) : (
+        <>
       {/* ACTIVE PLAYERS LIST */}
+      {(filteredActivePlayers.length > 0 || !normalizedQueueSearch) && (
       <section className="space-y-2.5">
         <div
           className="flex items-center justify-between px-1 text-[13px] font-semibold"
           style={{ color: 'var(--text-muted)' }}
         >
-          <span>SẴN SÀNG ({activePlayers.length})</span>
+          <span>SẴN SÀNG ({filteredActivePlayers.length})</span>
           <span>{isViewer ? 'TRÌNH · TRẬN' : 'TRÌNH ĐỘ & THAO TÁC'}</span>
         </div>
 
-        {activePlayers.length === 0 ? (
+        {filteredActivePlayers.length === 0 ? (
           <UiEmptyState
             icon={<Users className="w-6 h-6" />}
             title="Chưa có người chơi nào"
@@ -639,7 +695,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
           />
         ) : (
           <div className="space-y-2.5">
-            {activePlayers.map((player, idx) => {
+            {filteredActivePlayers.map((player, idx) => {
               const isPlaying = playingPlayerIds.has(player.id);
               const rankMeta = RANK_METADATA[player.rank];
               const effectiveSkill = getEffectiveSkill(player.rank, player.sex, maleBonus);
@@ -923,16 +979,17 @@ export const QueueTab: React.FC<QueueTabProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* PAUSED PLAYERS SECTION */}
-      {pausedPlayers.length > 0 && (
+      {filteredPausedPlayers.length > 0 && (
         <section className="pt-4 border-t ui-divider space-y-2.5">
           <div className="flex items-center justify-between px-1 gap-2">
             <span
               className="text-[13px] font-semibold"
               style={{ color: 'var(--color-warning)' }}
             >
-              TẠM NGHỈ ({pausedPlayers.length})
+              TẠM NGHỈ ({filteredPausedPlayers.length})
             </span>
             <span
               className="text-[13px] hidden sm:inline"
@@ -943,7 +1000,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({
           </div>
 
           <div className="space-y-2">
-            {pausedPlayers.map((player) => (
+            {filteredPausedPlayers.map((player) => (
               <div
                 key={player.id}
                 className="ui-card px-4 py-3 flex items-center justify-between gap-3"
@@ -1010,6 +1067,8 @@ export const QueueTab: React.FC<QueueTabProps> = ({
             ))}
           </div>
         </section>
+      )}
+        </>
       )}
 
       {/* FLOATING BULK ACTION BAR (Host only) */}
@@ -1266,6 +1325,14 @@ export const QueueTab: React.FC<QueueTabProps> = ({
                 </form>
               )}
 
+              {clubRoster.length > 0 && (
+                <SearchInput
+                  value={rosterSearch}
+                  onChange={setRosterSearch}
+                  placeholder="Tìm thành viên trong Sổ CLB..."
+                />
+              )}
+
               <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
                 {clubRoster.length === 0 ? (
                   <p
@@ -1274,8 +1341,24 @@ export const QueueTab: React.FC<QueueTabProps> = ({
                   >
                     Sổ thành viên trống. Bấm &quot;+ Thêm vào Sổ&quot; để tạo mới.
                   </p>
+                ) : filteredClubRoster.length === 0 ? (
+                  <div className="py-6 text-center space-y-2.5">
+                    <p
+                      className="text-[14px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Không tìm thấy thành viên nào khớp &ldquo;{rosterSearch.trim()}&rdquo;.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setRosterSearch('')}
+                      className="ui-btn ui-btn-secondary min-h-[44px] px-4 text-[14px]"
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  </div>
                 ) : (
-                  clubRoster.map((member) => {
+                  filteredClubRoster.map((member) => {
                     const inSession = inSessionNames.has(
                       member.name.trim().toLowerCase()
                     );

@@ -625,13 +625,7 @@ export function App() {
                 style={{ color: 'var(--color-accent)' }}
               />
               <span className="truncate">
-                Chế độ <strong style={{ color: 'var(--text-primary)' }}>Chỉ xem</strong> · Phòng{' '}
-                <strong
-                  className="font-mono-tabular"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  {roomCode}
-                </strong>
+                Chế độ <strong style={{ color: 'var(--text-primary)' }}>Chỉ xem</strong>
               </span>
             </div>
             <button

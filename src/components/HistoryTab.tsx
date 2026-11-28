@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { History, Trash2, Clock, Edit3, Flame, Lock } from 'lucide-react';
 import type { MatchHistory, Player } from '../types/badminton';
 import { getPrivateMatchReview } from '../engine/matchFeedbackStorage';
+import { normalizeSearchText } from '../utils/searchText';
 import {
   GenderDot,
   RankBadge,
   StatusPill,
   UiEmptyState,
 } from './ui/Primitives';
+import { SearchInput } from './ui/SearchInput';
 
 interface HistoryTabProps {
   history: MatchHistory[];
@@ -25,6 +27,20 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   onDeleteMatch,
 }) => {
   const playerMap = new Map(players.map((p) => [p.id, p]));
+  const [historySearch, setHistorySearch] = useState('');
+  const normalizedSearch = normalizeSearchText(historySearch).trim();
+
+  const filteredMatches = useMemo(() => {
+    const reversed = [...history].reverse();
+    if (!normalizedSearch) return reversed;
+    return reversed.filter((match) => {
+      const allIds = [...match.team1, ...match.team2];
+      return allIds.some((pid) => {
+        const name = playerMap.get(pid)?.name || pid;
+        return normalizeSearchText(name).includes(normalizedSearch);
+      });
+    });
+  }, [history, normalizedSearch, playerMap]);
 
   const formatTime = (ts: number) => {
     const d = new Date(ts);
@@ -64,9 +80,31 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
         />
       ) : (
         <div className="space-y-3">
-          {[...history].reverse().map((match, idx) => {
-            const matchIndex = history.length - idx;
-            const privateReview = !isViewer ? getPrivateMatchReview(match.id) : null;
+          <SearchInput
+            value={historySearch}
+            onChange={setHistorySearch}
+            placeholder="Tìm trận theo tên người chơi..."
+          />
+
+          {filteredMatches.length === 0 ? (
+            <UiEmptyState
+              icon={<History className="w-6 h-6" />}
+              title="Không tìm thấy trận nào"
+              description={`Không có trận đấu nào có người chơi khớp "${historySearch.trim()}".`}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setHistorySearch('')}
+                  className="ui-btn ui-btn-secondary min-h-[44px] px-4 text-[14px]"
+                >
+                  Xóa bộ lọc
+                </button>
+              }
+            />
+          ) : (
+            filteredMatches.map((match) => {
+              const matchIndex = history.indexOf(match) + 1;
+              const privateReview = !isViewer ? getPrivateMatchReview(match.id) : null;
 
             return (
               <article key={match.id} className="ui-card p-4 space-y-3.5">
@@ -255,7 +293,8 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 </div>
               </article>
             );
-          })}
+            })
+          )}
         </div>
       )}
     </div>

@@ -154,9 +154,9 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {/* Main Top Bar */}
-      <div className="ui-container px-3 sm:px-4 md:px-6 py-2.5 flex items-center justify-between gap-2">
+      <div className="ui-container px-3 sm:px-4 md:px-6 py-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand & Court Count */}
-        <div className="flex items-center gap-2.5 min-w-0 shrink">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
           <div
             className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
             style={{
@@ -215,7 +215,10 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Action Controls */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {roleBadge && (
-            <StatusPill tone={roleBadge.tone} className="shrink-0 whitespace-nowrap">
+            <StatusPill
+              tone={roleBadge.tone}
+              className="hidden sm:inline-flex shrink-0 whitespace-nowrap"
+            >
               {roleBadge.label}
             </StatusPill>
           )}
@@ -321,14 +324,14 @@ export const Header: React.FC<HeaderProps> = ({
             {isCurrentlyDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          {/* Screen Wake Lock (always on desktop & mobile VIEWER; mobile Host accesses via Settings to keep header clean) */}
+          {/* Screen Wake Lock (desktop only; mobile accesses via Settings to keep header single-line) */}
           {wakeLockSupported && (
             <button
               type="button"
               onClick={onToggleWakeLock}
               title={wakeLockActive ? 'Màn hình luôn sáng: BẬT' : 'Màn hình luôn sáng: TẮT'}
               aria-label={wakeLockActive ? 'Màn hình luôn sáng: BẬT' : 'Màn hình luôn sáng: TẮT'}
-              className={`ui-icon-btn w-11 h-11 ${isViewer ? 'inline-flex' : 'hidden sm:inline-flex'}`}
+              className="hidden sm:inline-flex ui-icon-btn w-11 h-11"
               style={
                 wakeLockActive
                   ? {

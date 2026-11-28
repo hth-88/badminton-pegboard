@@ -623,22 +623,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       weekKey === 'FIXED' ? lastIsoWeekRefState : 'FIXED';
                     void selectWeek(nextTarget);
                   }}
-                  className={`ui-btn px-3 text-[14px] ${
+                  className={`ui-btn px-2.5 sm:px-3 text-[13px] sm:text-[14px] whitespace-nowrap ${
                     weekKey === 'FIXED' ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
                   }`}
                 >
-                  {weekKey === 'FIXED' ? 'Quay lại tuần cụ thể' : 'Lịch cứng'}
+                  {weekKey === 'FIXED' ? 'Theo tuần' : 'Lịch cứng'}
                 </button>
               </div>
 
               {/* Chia sẻ link mời & Ngắt CLB */}
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => {
                     void handleCopyClubLink();
                   }}
-                  className="ui-btn ui-btn-secondary px-3.5"
+                  className="ui-btn ui-btn-secondary px-3 text-[13px] sm:text-[14px] whitespace-nowrap"
                 >
                   {copiedClubLink ? (
                     <>
@@ -720,7 +720,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               role="tab"
               aria-selected={activeMode === 'my_schedule'}
               onClick={() => setActiveMode('my_schedule')}
-              className="min-h-[46px] px-3 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-colors"
+              className="min-h-[44px] px-2 sm:px-3 rounded-xl text-[13px] sm:text-[14px] font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
               style={{
                 backgroundColor:
                   activeMode === 'my_schedule'
@@ -750,7 +750,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               role="tab"
               aria-selected={activeMode === 'heatmap'}
               onClick={() => setActiveMode('heatmap')}
-              className="min-h-[46px] px-3 rounded-xl text-[14px] font-bold flex items-center justify-center gap-2 transition-colors"
+              className="min-h-[44px] px-2 sm:px-3 rounded-xl text-[13px] sm:text-[14px] font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
               style={{
                 backgroundColor:
                   activeMode === 'heatmap'

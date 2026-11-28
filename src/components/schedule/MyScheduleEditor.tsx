@@ -10,7 +10,6 @@ import {
   LockOpen,
   RotateCcw,
   Save,
-  Search,
   Sparkles,
   UserPlus,
   X,
@@ -35,6 +34,7 @@ import {
   type ScheduleSlotKey,
 } from '../../types/schedule';
 import { vibrateSuccess, vibrateWarning } from '../../utils/vibrate';
+import { normalizeSearchText } from '../../utils/searchText';
 import {
   GenderDot,
   GenderToggleButton,
@@ -43,6 +43,7 @@ import {
   UiEmptyState,
   UiModal,
 } from '../ui/Primitives';
+import { SearchInput } from '../ui/SearchInput';
 import {
   formatScheduleSlotRange,
   formatWeekKeyDisplay,
@@ -219,12 +220,12 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
   const busySlotSet = useMemo(() => new Set(draftBusySlots), [draftBusySlots]);
 
   const filteredPickerMembers = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
+    const q = normalizeSearchText(memberSearch).trim();
     if (!q) return activeMembers;
     return activeMembers.filter(
       (m) =>
-        m.name.toLowerCase().includes(q) ||
-        RANK_METADATA[m.rank].code.toLowerCase().includes(q)
+        normalizeSearchText(m.name).includes(q) ||
+        normalizeSearchText(RANK_METADATA[m.rank].code).includes(q)
     );
   }, [activeMembers, memberSearch]);
 
@@ -1490,31 +1491,31 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
         }
       >
         <div className="space-y-3">
-          {activeMembers.length >= 5 && (
-            <div className="relative">
-              <Search
-                className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                type="text"
-                value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
-                placeholder="Tìm nhanh theo tên hoặc trình độ..."
-                className="ui-input pl-10"
-              />
-            </div>
+          {activeMembers.length > 0 && (
+            <SearchInput
+              value={memberSearch}
+              onChange={setMemberSearch}
+              placeholder="Tìm nhanh theo tên hoặc trình độ..."
+            />
           )}
 
           {filteredPickerMembers.length === 0 ? (
-            <p
-              className="py-6 text-center text-[14px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {activeMembers.length === 0
-                ? 'CLB chưa có thành viên nào.'
-                : 'Không tìm thấy thành viên phù hợp.'}
-            </p>
+            <div className="py-6 text-center space-y-2.5">
+              <p className="text-[14px]" style={{ color: 'var(--text-muted)' }}>
+                {activeMembers.length === 0
+                  ? 'CLB chưa có thành viên nào.'
+                  : 'Không tìm thấy thành viên phù hợp.'}
+              </p>
+              {activeMembers.length > 0 && memberSearch.trim() !== '' && (
+                <button
+                  type="button"
+                  onClick={() => setMemberSearch('')}
+                  className="ui-btn ui-btn-secondary min-h-[44px] px-4 text-[14px]"
+                >
+                  Xóa bộ lọc
+                </button>
+              )}
+            </div>
           ) : (
             <div className="space-y-1.5">
               {filteredPickerMembers.map((m) => {

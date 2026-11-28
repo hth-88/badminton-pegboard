@@ -67,7 +67,9 @@ import { PaymentQrModal } from './PaymentQrModal';
 import { VIETNAM_BANKS, resolveBankOption } from '../engine/vietqr';
 import { deleteRoomReceipts } from '../services/supabaseSync';
 import { vibrateSuccess, vibrateWarning } from '../utils/vibrate';
+import { normalizeSearchText } from '../utils/searchText';
 import { GenderDot, StatusPill, UiModal } from './ui/Primitives';
+import { SearchInput } from './ui/SearchInput';
 
 interface NumericInputProps {
   value: number;
@@ -197,9 +199,8 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
   const { settings, payments } = settlementData;
   const isViewer = role === 'VIEWER';
 
-  const [confirmReportPlayerId, setConfirmReportPlayerId] = useState<string | null>(null);
-  const [reportingPlayerId, setReportingPlayerId] = useState<string | null>(null);
   const [copiedBankAccount, setCopiedBankAccount] = useState(false);
+  const [playerSearch, setPlayerSearch] = useState('');
 
   const [qrModalTarget, setQrModalTarget] = useState<{
     playerId: string;
@@ -266,19 +267,13 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     playerId: string,
     options?: { receiptUrl?: string; receiptPath?: string }
   ): Promise<{ ok: boolean; error?: string }> => {
-    setReportingPlayerId(playerId);
-    try {
-      const res = await onReportPlayerPayment(playerId, options);
-      if (res.ok) {
-        vibrateSuccess();
-        setConfirmReportPlayerId(null);
-      } else {
-        vibrateWarning();
-      }
-      return res;
-    } finally {
-      setReportingPlayerId(null);
+    const res = await onReportPlayerPayment(playerId, options);
+    if (res.ok) {
+      vibrateSuccess();
+    } else {
+      vibrateWarning();
     }
+    return res;
   };
 
   const handleCleanupRoomReceipts = async () => {
@@ -717,7 +712,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={handleCopyZalo}
@@ -765,32 +760,6 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                       <span className="text-[13px]">
                         {copiedBankAccount ? 'Đã chép' : 'Chép STK'}
                       </span>
-                    </button>
-                  )}
-
-                  {!isViewer ? (
-                    <button
-                      type="button"
-                      onClick={() => setSubTab('AI')}
-                      className="ui-btn ui-btn-secondary flex-col h-auto py-3 px-2 gap-1.5"
-                    >
-                      <Sparkles
-                        className="w-4 h-4"
-                        style={{ color: 'var(--color-accent)' }}
-                      />
-                      <span className="text-[13px]">AI Nhận xét</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSubTab('EQUITY')}
-                      className="ui-btn ui-btn-secondary flex-col h-auto py-3 px-2 gap-1.5"
-                    >
-                      <BarChart3
-                        className="w-4 h-4"
-                        style={{ color: 'var(--color-accent)' }}
-                      />
-                      <span className="text-[13px]">Thống kê</span>
                     </button>
                   )}
                 </div>
@@ -1513,9 +1482,44 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                   </div>
                 )}
 
-                {/* Mobile compact cards: QR first before Name, zero horizontal scroll */}
-                <div className="md:hidden space-y-2.5">
-                  {settlementResult.players.map((item) => {
+                {settlementResult.players.length > 0 && (
+                  <SearchInput
+                    value={playerSearch}
+                    onChange={setPlayerSearch}
+                    placeholder="Tìm thành viên thu tiền..."
+                  />
+                )}
+
+                {(() => {
+                  const normalizedPlayerSearch = normalizeSearchText(playerSearch).trim();
+                  const filteredSettlementPlayers = normalizedPlayerSearch
+                    ? settlementResult.players.filter((item) =>
+                        normalizeSearchText(item.name).includes(normalizedPlayerSearch)
+                      )
+                    : settlementResult.players;
+
+                  if (settlementResult.players.length > 0 && filteredSettlementPlayers.length === 0) {
+                    return (
+                      <div className="ui-tile py-6 px-4 text-center space-y-2.5">
+                        <p className="text-[14px]" style={{ color: 'var(--text-muted)' }}>
+                          Không tìm thấy thành viên nào khớp &ldquo;{playerSearch.trim()}&rdquo;.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setPlayerSearch('')}
+                          className="ui-btn ui-btn-secondary min-h-[44px] px-4 text-[14px]"
+                        >
+                          Xóa bộ lọc
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <>
+                      {/* Mobile compact cards: QR first before Name, zero horizontal scroll */}
+                      <div className="md:hidden space-y-2.5">
+                        {filteredSettlementPlayers.map((item) => {
                     const rec = payments[item.playerId];
                     const status = rec?.status ?? 'UNPAID';
                     const isPaid = status === 'PAID';
@@ -1694,21 +1698,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                           </div>
                         );
                       }
-                      return (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setQrModalTarget({
-                              playerId: item.playerId,
-                              playerName: item.name,
-                              amount: effectiveAmount,
-                            })
-                          }
-                          className="ui-btn ui-btn-secondary min-h-[38px] px-3 text-[13px]"
-                        >
-                          Tôi đã chuyển
-                        </button>
-                      );
+                      return <StatusPill tone="neutral">Chưa đóng</StatusPill>;
                     };
 
                     return (
@@ -1727,27 +1717,6 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0 flex-1">
-                            {effectiveAmount > 0 && (
-                              <button
-                                type="button"
-                                title={`Mở mã VietQR cho ${item.name}`}
-                                aria-label={`Mở mã VietQR cho ${item.name}`}
-                                onClick={() =>
-                                  setQrModalTarget({
-                                    playerId: item.playerId,
-                                    playerName: item.name,
-                                    amount: effectiveAmount,
-                                  })
-                                }
-                                className="ui-icon-btn w-10 h-10 shrink-0"
-                                style={{
-                                  backgroundColor: 'var(--bg-surface)',
-                                  color: 'var(--color-accent)',
-                                }}
-                              >
-                                <QrCode className="w-4 h-4" />
-                              </button>
-                            )}
                             <GenderDot sex={item.sex} />
                             <div className="min-w-0">
                               <div
@@ -1793,8 +1762,27 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t ui-divider">
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t ui-divider flex-wrap">
                           {renderStatusAction()}
+                          {effectiveAmount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQrModalTarget({
+                                  playerId: item.playerId,
+                                  playerName: item.name,
+                                  amount: effectiveAmount,
+                                })
+                              }
+                              className="ui-btn ui-btn-secondary min-h-[44px] px-3 text-[13px] whitespace-nowrap ml-auto"
+                            >
+                              <QrCode
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: 'var(--color-accent)' }}
+                              />
+                              <span>QR / Chuyển khoản</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1809,8 +1797,8 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                         className="border-b ui-divider text-[13px]"
                         style={{ color: 'var(--text-muted)' }}
                       >
-                        <th className="py-2.5 px-2 font-semibold text-center w-14">
-                          QR
+                        <th className="py-2.5 px-2 font-semibold text-center min-w-[160px]">
+                          Thanh toán
                         </th>
                         <th className="py-2.5 px-2 font-semibold">Tên</th>
                         <th className="py-2.5 px-2 font-semibold text-center">Trận</th>
@@ -1822,7 +1810,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y ui-divider">
-                      {settlementResult.players.map((item) => {
+                      {filteredSettlementPlayers.map((item) => {
                         const rec = payments[item.playerId];
                         const status = rec?.status ?? 'UNPAID';
                         const isPaid = status === 'PAID';
@@ -1854,7 +1842,6 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                                 <button
                                   type="button"
                                   title={`Mở mã VietQR cho ${item.name}`}
-                                  aria-label={`Mở mã VietQR cho ${item.name}`}
                                   onClick={() =>
                                     setQrModalTarget({
                                       playerId: item.playerId,
@@ -1862,10 +1849,13 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                                       amount: effectiveAmount,
                                     })
                                   }
-                                  className="ui-icon-btn w-10 h-10 mx-auto"
-                                  style={{ color: 'var(--color-accent)' }}
+                                  className="ui-btn ui-btn-secondary min-h-[44px] px-3 text-[13px] whitespace-nowrap mx-auto"
                                 >
-                                  <QrCode className="w-4 h-4" />
+                                  <QrCode
+                                    className="w-4 h-4 shrink-0"
+                                    style={{ color: 'var(--color-accent)' }}
+                                  />
+                                  <span>QR / Chuyển khoản</span>
                                 </button>
                               ) : (
                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
@@ -2086,41 +2076,8 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                                     </div>
                                   )}
                                 </div>
-                              ) : confirmReportPlayerId === item.playerId ? (
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={reportingPlayerId === item.playerId}
-                                    onClick={() => handleReportPayment(item.playerId)}
-                                    className="ui-btn ui-btn-primary min-h-[36px] px-2.5 text-[12px]"
-                                  >
-                                    {reportingPlayerId === item.playerId
-                                      ? 'Đang gửi...'
-                                      : 'Xác nhận'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={reportingPlayerId === item.playerId}
-                                    onClick={() => setConfirmReportPlayerId(null)}
-                                    className="ui-btn ui-btn-secondary min-h-[36px] px-2 text-[12px]"
-                                  >
-                                    Hủy
-                                  </button>
-                                </div>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setQrModalTarget({
-                                      playerId: item.playerId,
-                                      playerName: item.name,
-                                      amount: effectiveAmount,
-                                    })
-                                  }
-                                  className="ui-btn ui-btn-secondary min-h-[36px] px-3 text-[12px]"
-                                >
-                                  Tôi đã chuyển
-                                </button>
+                                <StatusPill tone="neutral">Chưa đóng</StatusPill>
                               )}
                             </td>
 
@@ -2145,6 +2102,9 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                     </tbody>
                   </table>
                 </div>
+                    </>
+                  );
+                })()}
 
                 <div className="pt-3 border-t ui-divider space-y-3">
                   <label className="flex items-center gap-2.5 cursor-pointer text-[14px]">
