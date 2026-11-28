@@ -17,9 +17,12 @@ const mockFetchClubScheduleBundle = vi.fn();
 const mockFetchClubMembers = vi.fn();
 const mockFetchWeekSchedules = vi.fn();
 const mockCreateClub = vi.fn();
+const mockDeleteClubWithPin = vi.fn();
 const mockVerifyClubHostPin = vi.fn();
 const mockVerifyMemberPin = vi.fn();
 const mockUpsertMemberSchedule = vi.fn();
+const mockDeleteRoomWithPin = vi.fn();
+const mockDeleteRoomReceipts = vi.fn().mockResolvedValue({ deletedCount: 0, error: null });
 
 let activeRealtimeCallbacks: SubscribeClubScheduleCallbacks | null = null;
 const mockSubscribeToClubSchedule = vi.fn(
@@ -39,11 +42,21 @@ vi.mock('../../services/clubScheduleSync', async (importOriginal) => {
     fetchClubMembers: (...args: unknown[]) => mockFetchClubMembers(...args),
     fetchWeekSchedules: (...args: unknown[]) => mockFetchWeekSchedules(...args),
     createClub: (...args: unknown[]) => mockCreateClub(...args),
+    deleteClubWithPin: (...args: unknown[]) => mockDeleteClubWithPin(...args),
     verifyClubHostPin: (...args: unknown[]) => mockVerifyClubHostPin(...args),
     verifyMemberPin: (...args: unknown[]) => mockVerifyMemberPin(...args),
     upsertMemberSchedule: (...args: unknown[]) => mockUpsertMemberSchedule(...args),
     subscribeToClubSchedule: (code: string, cb: SubscribeClubScheduleCallbacks) =>
       mockSubscribeToClubSchedule(code, cb),
+  };
+});
+
+vi.mock('../../services/supabaseSync', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/supabaseSync')>();
+  return {
+    ...actual,
+    deleteRoomWithPin: (...args: unknown[]) => mockDeleteRoomWithPin(...args),
+    deleteRoomReceipts: (...args: unknown[]) => mockDeleteRoomReceipts(...args),
   };
 });
 
@@ -648,7 +661,8 @@ describe('Phase 2 — useClubSchedule Hook & Realtime Integration', () => {
 
     expect(newClubHarness.getResult().syncState).toBe('SYNCED');
     expect(newClubHarness.getResult().selectedMemberId).toBeNull();
-    expect(newClubHarness.getResult().weekKey).toBe('2026-W48');
+    // Mặc định mở Tuần sau (2026-W49 so với ngày hiện tại 26/11/2026 thuộc 2026-W48)
+    expect(newClubHarness.getResult().weekKey).toBe('2026-W49');
     expect(newClubHarness.getResult().durationHours).toBe(1.5);
   });
 
@@ -844,5 +858,76 @@ describe('Phase 2 — useClubSchedule Hook & Realtime Integration', () => {
     await reopenedHarness.getResult().selectWeek('2026-W49');
     expect(reopenedHarness.getResult().syncState).toBe('ERROR');
     expect(reopenedHarness.getResult().errorMessage).toContain('Không thể kết nối mạng');
+  });
+
+  it('8. Stage C — deleteClubAsHost kiểm tra khớp mã CLB + PIN, xóa sạch cache CLB & ?club= mà bảo toàn Sổ CLB local', async () => {
+    const replaceStateSpy = vi.fn();
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        location: {
+          search: '?club=CLB-DEL',
+          href: 'https://badminton.app/?club=CLB-DEL',
+        },
+        history: {
+          replaceState: replaceStateSpy,
+        },
+      },
+      writable: true,
+      configurable: true,
+    });
+
+    localStorage.setItem('badminton_club_roster:local', JSON.stringify([{ id: 'loc1', name: 'Khách Máy Này' }]));
+
+    mockFetchClubScheduleBundle.mockResolvedValue({
+      data: {
+        club: {
+          ...makeMockClub('CLB-DEL'),
+          activeRooms: [{ roomCode: 'SAN-DEL-1', label: 'T3 19h', createdAt: '2026-11-26T00:00:00Z' }],
+        },
+        members: [makeMember('uuid-1', 'Đức Anh', false)],
+        weekEntries: [],
+        fixedEntries: [],
+      },
+      error: null,
+      errorCode: null,
+    });
+    mockVerifyClubHostPin.mockResolvedValueOnce({ data: true, error: null, errorCode: null });
+
+    const harness = createHookHarness(() =>
+      useClubSchedule({ nowDate: new Date('2026-11-26T00:00:00Z') })
+    );
+    harness.render(undefined);
+    await harness.getResult().connectClub('CLB-DEL', { hostPin: '9999' });
+
+    // Nhập sai mã CLB xác nhận -> từ chối ngay trên client
+    const mismatchRes = await harness.getResult().deleteClubAsHost({
+      confirmClubCode: 'SAI-MA',
+      confirmHostPin: '9999',
+    });
+    expect(mismatchRes.errorCode).toBe('INVALID_CLUB_CODE');
+    expect(mockDeleteClubWithPin).not.toHaveBeenCalled();
+
+    // Nhập đúng mã CLB + PIN -> gọi RPC delete_club_with_pin, dọn sạch cache CLB & URL ?club=
+    mockDeleteClubWithPin.mockResolvedValueOnce({
+      data: { clubCode: 'CLB-DEL', deletedRoomCodes: ['SAN-DEL-1'] },
+      error: null,
+      errorCode: null,
+    });
+
+    const delRes = await harness.getResult().deleteClubAsHost({
+      confirmClubCode: 'clb-del',
+      confirmHostPin: '9999',
+    });
+    expect(delRes.error).toBeNull();
+    expect(delRes.data?.deletedRoomCodes).toEqual(['SAN-DEL-1']);
+    expect(mockDeleteRoomReceipts).toHaveBeenCalledWith('SAN-DEL-1');
+    expect(harness.getResult().club).toBeNull();
+    expect(harness.getResult().clubCode).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEY_CLUB_SCHEDULE_CONTEXT)).toBeNull();
+    expect(localStorage.getItem('badminton_club_meta_CLB-DEL')).toBeNull();
+    expect(localStorage.getItem('badminton_club_roster:CLB-DEL')).toBeNull();
+    // Bảo toàn dữ liệu Sổ CLB local độc lập
+    expect(localStorage.getItem('badminton_club_roster:local')).toContain('Khách Máy Này');
+    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, '', '/');
   });
 });

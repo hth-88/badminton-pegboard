@@ -154,11 +154,11 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {/* Main Top Bar */}
-      <div className="ui-container px-3 sm:px-4 md:px-6 py-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
+      <div className="ui-container px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand & Court Count */}
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <div
-            className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0"
             style={{
               backgroundColor: 'var(--color-accent-soft)',
               color: 'var(--color-accent)',
@@ -166,8 +166,8 @@ export const Header: React.FC<HeaderProps> = ({
             aria-hidden="true"
           >
             <svg
-              width="20"
-              height="20"
+              width="19"
+              height="19"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -213,7 +213,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
           {roleBadge && (
             <StatusPill
               tone={roleBadge.tone}
@@ -242,12 +242,12 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={onOpenCloudModal}
               title={`Phòng ${roomCode} — ${role === 'CO_HOST' ? 'Quản trị' : 'Chỉ xem'} (${syncStatus})`}
-              className={`ui-btn px-2.5 sm:px-3 rounded-full shrink-0 ${role === 'CO_HOST' ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
+              className={`ui-btn min-h-[36px] sm:min-h-[44px] h-9 sm:h-11 px-2 sm:px-3 gap-1.5 rounded-full max-w-[84px] min-[380px]:max-w-[104px] sm:max-w-none overflow-hidden shrink ${role === 'CO_HOST' ? 'ui-btn-accent-soft' : 'ui-btn-secondary'
                 }`}
             >
               {role === 'CO_HOST' ? (
                 <span
-                  className="w-2 h-2 rounded-full shrink-0"
+                  className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0"
                   style={{
                     backgroundColor:
                       syncStatus === 'SYNCING'
@@ -259,14 +259,14 @@ export const Header: React.FC<HeaderProps> = ({
                 />
               ) : (
                 <Eye
-                  className="w-4 h-4 shrink-0"
+                  className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
                   style={{ color: 'var(--text-secondary)' }}
                 />
               )}
-              <span className="font-mono-tabular text-[13px] font-bold">
+              <span className="font-mono-tabular text-[12px] sm:text-[13px] font-bold truncate">
                 {roomCode}
               </span>
-              <span className="hidden md:inline text-[12px] font-medium opacity-80">
+              <span className="hidden md:inline text-[12px] font-medium opacity-80 shrink-0">
                 {role === 'CO_HOST' ? 'Host' : 'Xem'}
               </span>
             </button>
@@ -276,7 +276,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onOpenCloudModal}
               title="Phòng Online Realtime (Đồng bộ nhiều điện thoại)"
               aria-label="Phòng Online"
-              className="ui-btn ui-btn-secondary w-11 sm:w-auto px-0 sm:px-3 rounded-xl sm:rounded-full shrink-0"
+              className="ui-btn ui-btn-secondary w-9 h-9 min-w-[36px] min-h-[36px] sm:w-auto sm:h-11 sm:min-h-[44px] px-0 sm:px-3 rounded-xl sm:rounded-full shrink-0"
             >
               <Cloud
                 className="w-4 h-4 shrink-0"
@@ -295,7 +295,7 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={!canUndo}
                 title="Hoàn tác (Undo)"
                 aria-label="Hoàn tác (Undo)"
-                className={`${canUndo ? '' : 'hidden sm:inline-flex '}ui-icon-btn w-11 h-11`}
+                className={`${canUndo ? '' : 'hidden sm:inline-flex '}ui-icon-btn w-9 h-9 min-w-[36px] min-h-[36px] sm:w-11 sm:h-11 sm:min-w-[44px] sm:min-h-[44px] shrink-0`}
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -306,23 +306,12 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={!canRedo}
                 title="Làm lại (Redo)"
                 aria-label="Làm lại (Redo)"
-                className="hidden sm:inline-flex ui-icon-btn w-11 h-11"
+                className="hidden sm:inline-flex ui-icon-btn w-11 h-11 shrink-0"
               >
                 <RotateCw className="w-4 h-4" />
               </button>
             </>
           )}
-
-          {/* Quick Light / Dark Toggle */}
-          <button
-            type="button"
-            onClick={handleQuickToggleTheme}
-            title={isCurrentlyDark ? 'Chuyển sang chế độ Sáng' : 'Chuyển sang chế độ Tối'}
-            aria-label={isCurrentlyDark ? 'Chuyển sang chế độ Sáng' : 'Chuyển sang chế độ Tối'}
-            className="hidden sm:inline-flex ui-icon-btn w-11 h-11"
-          >
-            {isCurrentlyDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
 
           {/* Screen Wake Lock (desktop only; mobile accesses via Settings to keep header single-line) */}
           {wakeLockSupported && (
@@ -331,7 +320,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onToggleWakeLock}
               title={wakeLockActive ? 'Màn hình luôn sáng: BẬT' : 'Màn hình luôn sáng: TẮT'}
               aria-label={wakeLockActive ? 'Màn hình luôn sáng: BẬT' : 'Màn hình luôn sáng: TẮT'}
-              className="hidden sm:inline-flex ui-icon-btn w-11 h-11"
+              className="hidden sm:inline-flex ui-icon-btn w-11 h-11 shrink-0"
               style={
                 wakeLockActive
                   ? {
@@ -345,6 +334,17 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {/* Quick Light / Dark Toggle (visible on both mobile & desktop, right next to Settings) */}
+          <button
+            type="button"
+            onClick={handleQuickToggleTheme}
+            title={isCurrentlyDark ? 'Chuyển sang chế độ Sáng' : 'Chuyển sang chế độ Tối'}
+            aria-label={isCurrentlyDark ? 'Chuyển sang chế độ Sáng' : 'Chuyển sang chế độ Tối'}
+            className="ui-icon-btn w-9 h-9 min-w-[36px] min-h-[36px] sm:w-11 sm:h-11 sm:min-w-[44px] sm:min-h-[44px] shrink-0"
+          >
+            {isCurrentlyDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
           {/* Host Settings Sheet Trigger (Host only) */}
           {!isViewer && (
             <button
@@ -355,7 +355,7 @@ export const Header: React.FC<HeaderProps> = ({
               }}
               title="Cài đặt xếp sân, tỷ lệ & giao diện"
               aria-label="Cài đặt xếp sân, tỷ lệ & giao diện"
-              className="ui-icon-btn w-11 h-11"
+              className="ui-icon-btn w-9 h-9 min-w-[36px] min-h-[36px] sm:w-11 sm:h-11 sm:min-w-[44px] sm:min-h-[44px] shrink-0"
             >
               <SlidersHorizontal className="w-4 h-4" />
             </button>

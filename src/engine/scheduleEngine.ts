@@ -13,16 +13,9 @@ import {
   type ScheduleSlotKey,
   type SessionDurationHours,
   type TwoShiftSuggestion,
-  type WeeklySessionSuggestionStatus,
-  type WeeklySessionsSuggestionResult,
   type WeekKey,
   type WeeklySchedule,
 } from '../types/schedule';
-
-export type { WeeklySessionSuggestionStatus, WeeklySessionsSuggestionResult };
-
-/** Ngưỡng người rảnh tối thiểu mặc định để tính 1 buổi hợp lệ */
-export const MIN_SESSION_PLAYERS = 4;
 
 // =============================================================================
 // 1. Lưới 18 kíp (6h–24h) × 7 ngày (T2..CN) = 126 kíp
@@ -307,6 +300,18 @@ export function shiftIsoWeekKey(
   const [y, m, d] = range.mondayIso.split('-').map(Number);
   const targetMonday = new Date(Date.UTC(y, m - 1, d + Math.trunc(deltaWeeks) * 7, 12, 0, 0));
   return getIsoWeekKeyFromDate(targetMonday, 'UTC');
+}
+
+/**
+ * Tính mã tuần mặc định khi mở Lịch tuần: luôn là tuần kế tiếp (`nextIsoWeek`)
+ * so với ngày hiện tại để thành viên báo lịch chốt sân trước cho tuần sau.
+ */
+export function getDefaultNextIsoWeekKey(
+  date: Date,
+  timeZone: string = DEFAULT_CLUB_SETTINGS.timezone || 'Asia/Ho_Chi_Minh'
+): `${number}-W${string}` {
+  const currentWeek = getIsoWeekKeyFromDate(date, timeZone);
+  return shiftIsoWeekKey(currentWeek, 1) ?? currentWeek;
 }
 
 // =============================================================================
@@ -1146,298 +1151,65 @@ export function suggestTwoShifts(params: SuggestTwoShiftsParams): TwoShiftSugges
 }
 
 // =============================================================================
-// 6. Gợi ý xếp buổi 2–3 buổi/tuần khác ngày (Stage F)
+// 6. Gộp khoảng giờ bận liền kề trong một cửa sổ khung giờ (cho nhóm rảnh +n)
 // =============================================================================
 
-/**
- * Thứ tự ưu tiên khung giờ cho `suggestWeeklySessions`:
- * Giờ vàng 17h–22h (4) > Chiều 13h–17h (3) > Sáng 6h–12h (2) > Trưa 12h–13h (1) > Khuya 22h+ (0).
- */
-export function getWeeklySessionTimePriority(startHour: number): number {
-  if (startHour >= 17 && startHour < 22) return 4;
-  if (startHour >= 13 && startHour < 17) return 3;
-  if (startHour >= 6 && startHour < 12) return 2;
-  if (startHour === 12) return 1;
-  return 0;
-}
-
-function evaluateDaySpacing(days: readonly DayOfWeek[]): {
-  consecutivePairs: number;
-  circularGapSumSq: number;
-  minLinearGap: number;
-} {
-  let consecutivePairs = 0;
-  let minLinearGap = 7;
-  let circularGapSumSq = 0;
-
-  for (let i = 0; i < days.length; i++) {
-    const gap =
-      i < days.length - 1 ? days[i + 1] - days[i] : 7 + days[0] - days[days.length - 1];
-    circularGapSumSq += gap * gap;
-    if (i < days.length - 1) {
-      if (gap === 1) consecutivePairs += 1;
-      if (gap < minLinearGap) minLinearGap = gap;
-    }
-  }
-
-  return { consecutivePairs, circularGapSumSq, minLinearGap };
+export interface BusyHourInterval {
+  startHour: number;
+  endHour: number;
 }
 
 /**
- * Gợi ý tổ hợp 2 hoặc 3 buổi đánh trong tuần:
- * - Chỉ chọn khung giờ có `availableCount >= minPlayers` (mặc định 4) và bắt buộc khác ngày nhau.
- * - Luôn trả đủ 2 hoặc 3 buổi kể cả khi cả nhóm đã có khung rảnh chung.
- * - Thứ tự ưu tiên chấm điểm:
- *   (1) Tối đa hóa số thành viên khác nhau được đi đánh (`union`)
- *   (2) Tối đa hóa tổng lượt tham gia (`sum`)
- *   (3) Ưu tiên giờ vàng `17h–22h` > chiều `13h–17h` > sáng `6h–12h`
- *   (4) Ưu tiên các ngày cách đều nhau trong tuần (tránh dồn 2 ngày liên tiếp nếu hòa điểm)
+ * Gộp danh sách các mốc giờ bắt đầu 1 tiếng (vd `[17, 18]`) thành các khoảng liền kề (`[{ startHour: 17, endHour: 19 }]`).
  */
-export function suggestWeeklySessions(
-  slots: readonly HeatmapSlot[],
-  sessionCount: 2 | 3,
-  minPlayers: number = MIN_SESSION_PLAYERS
-): WeeklySessionsSuggestionResult {
-  const effectiveMinPlayers = Number.isFinite(minPlayers)
-    ? Math.max(1, Math.trunc(minPlayers))
-    : MIN_SESSION_PLAYERS;
+export function mergeContiguousBusyHours(hours: readonly number[]): BusyHourInterval[] {
+  if (!Array.isArray(hours) || hours.length === 0) return [];
+  const uniqueSorted = Array.from(
+    new Set(hours.filter((h) => Number.isFinite(h)).map((h) => Math.trunc(h)))
+  ).sort((a, b) => a - b);
 
-  const targetCount: 2 | 3 = sessionCount === 3 ? 3 : 2;
-  const emptyResult: WeeklySessionsSuggestionResult = {
-    status: 'INSUFFICIENT_PLAYERS',
-    sessionCount: targetCount,
-    minPlayers: effectiveMinPlayers,
-    sessions: [],
-    uniqueMemberIds: [],
-    unionCount: 0,
-    totalParticipations: 0,
-  };
+  if (uniqueSorted.length === 0) return [];
 
-  if (!Array.isArray(slots) || slots.length < targetCount) {
-    return emptyResult;
+  const intervals: BusyHourInterval[] = [];
+  let curStart = uniqueSorted[0];
+  let curEnd = curStart + 1;
+
+  for (let i = 1; i < uniqueSorted.length; i++) {
+    const h = uniqueSorted[i];
+    if (h === curEnd) {
+      curEnd = h + 1;
+    } else {
+      intervals.push({ startHour: curStart, endHour: curEnd });
+      curStart = h;
+      curEnd = h + 1;
+    }
   }
+  intervals.push({ startHour: curStart, endHour: curEnd });
+  return intervals;
+}
 
-  // Gán bit index cho toàn bộ thành viên xuất hiện trong các khung đạt ngưỡng
-  const memberBitById = new Map<string, number>();
-  const memberIdByBit: string[] = [];
+/**
+ * Tính chính xác các giờ bận của một thành viên nằm trong `coveredSlotKeys` của ô Heatmap
+ * và gộp các giờ liền kề thành chuỗi gọn (vd `"17–18h"`, `"17–19h"`, `"16–17h, 18–19h"`).
+ */
+export function formatBusyWindowRanges(
+  coveredSlotKeys: readonly ScheduleSlotKey[],
+  memberBusySlots: readonly string[] | null | undefined
+): string {
+  if (!Array.isArray(coveredSlotKeys) || coveredSlotKeys.length === 0) return '';
+  const busySet = new Set(normalizeBusySlots(memberBusySlots));
+  if (busySet.size === 0) return '';
 
-  interface PreparedDayCandidate {
-    slot: HeatmapSlot;
-    availableCount: number;
-    mask: bigint;
-    timeTier: number;
-  }
-
-  const bestByDayAndProfile = new Map<string, PreparedDayCandidate>();
-  const distinctDays = new Set<DayOfWeek>();
-
-  for (const slot of [...slots].sort(compareHeatmapChronological)) {
-    const uniqueFreeIds: string[] = [];
-    const seen = new Set<string>();
-    for (const id of slot.fullFreeMemberIds) {
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      uniqueFreeIds.push(id);
-    }
-    const availableCount =
-      uniqueFreeIds.length > 0 ? Math.max(slot.freeCount, uniqueFreeIds.length) : slot.freeCount;
-
-    if (availableCount < effectiveMinPlayers) {
-      continue;
-    }
-
-    let mask = 0n;
-    for (const id of uniqueFreeIds) {
-      let bit = memberBitById.get(id);
-      if (bit === undefined) {
-        bit = memberIdByBit.length;
-        memberBitById.set(id, bit);
-        memberIdByBit.push(id);
-      }
-      mask |= 1n << BigInt(bit);
-    }
-
-    const timeTier = getWeeklySessionTimePriority(slot.startHour);
-    const candidate: PreparedDayCandidate = {
-      slot,
-      availableCount,
-      mask,
-      timeTier,
-    };
-
-    distinctDays.add(slot.dayOfWeek);
-
-    // Trong cùng 1 ngày, nếu 2 khung có cùng tập người rảnh (mask) và cùng availableCount,
-    // chỉ giữ khung có độ ưu tiên giờ cao nhất để tinh giản không gian tổ hợp mà vẫn bảo toàn nghiệm tối ưu toàn cục.
-    const profileKey = `${slot.dayOfWeek}|${availableCount}|${mask.toString(16)}`;
-    const prev = bestByDayAndProfile.get(profileKey);
-    if (!prev) {
-      bestByDayAndProfile.set(profileKey, candidate);
-    } else if (
-      candidate.timeTier > prev.timeTier ||
-      (candidate.timeTier === prev.timeTier &&
-        (candidate.slot.partialCount > prev.slot.partialCount ||
-          (candidate.slot.partialCount === prev.slot.partialCount &&
-            compareHeatmapChronological(candidate.slot, prev.slot) < 0)))
-    ) {
-      bestByDayAndProfile.set(profileKey, candidate);
+  const busyHours: number[] = [];
+  for (const slotKey of coveredSlotKeys) {
+    if (!busySet.has(slotKey)) continue;
+    const parsed = parseSlotKey(slotKey);
+    if (parsed) {
+      busyHours.push(parsed.hour);
     }
   }
 
-  if (distinctDays.size < targetCount) {
-    return emptyResult;
-  }
-
-  const candidatesByDay = new Map<DayOfWeek, PreparedDayCandidate[]>();
-  for (const cand of bestByDayAndProfile.values()) {
-    const list = candidatesByDay.get(cand.slot.dayOfWeek) ?? [];
-    list.push(cand);
-    candidatesByDay.set(cand.slot.dayOfWeek, list);
-  }
-
-  const orderedDays = Array.from(candidatesByDay.keys()).sort((a, b) => a - b);
-  if (orderedDays.length < targetCount) {
-    return emptyResult;
-  }
-
-  interface ScoredCombo {
-    picks: PreparedDayCandidate[];
-    unionMask: bigint;
-    unionCount: number;
-    sumCount: number;
-    timeTierSum: number;
-    consecutivePairs: number;
-    circularGapSumSq: number;
-    minLinearGap: number;
-    partialSum: number;
-  }
-
-  const isBetterCombo = (next: ScoredCombo, best: ScoredCombo | null): boolean => {
-    if (!best) return true;
-    // (1) Tối đa hóa số thành viên khác nhau được đi đánh (union)
-    if (next.unionCount !== best.unionCount) return next.unionCount > best.unionCount;
-    // (2) Tối đa hóa tổng lượt tham gia (sum)
-    if (next.sumCount !== best.sumCount) return next.sumCount > best.sumCount;
-    // (3) Ưu tiên giờ vàng 17h–22h > chiều 13h–17h > sáng 6h–12h
-    if (next.timeTierSum !== best.timeTierSum) return next.timeTierSum > best.timeTierSum;
-    // (4) Ưu tiên các ngày cách đều nhau trong tuần (tránh dồn 2 ngày liên tiếp)
-    if (next.consecutivePairs !== best.consecutivePairs) {
-      return next.consecutivePairs < best.consecutivePairs;
-    }
-    if (next.circularGapSumSq !== best.circularGapSumSq) {
-      return next.circularGapSumSq < best.circularGapSumSq;
-    }
-    if (next.minLinearGap !== best.minLinearGap) {
-      return next.minLinearGap > best.minLinearGap;
-    }
-    // Tie-breakers tất định
-    if (next.partialSum !== best.partialSum) return next.partialSum > best.partialSum;
-    for (let idx = 0; idx < next.picks.length; idx++) {
-      const cmp = compareHeatmapChronological(next.picks[idx].slot, best.picks[idx].slot);
-      if (cmp !== 0) return cmp < 0;
-    }
-    return false;
-  };
-
-  let bestCombo: ScoredCombo | null = null;
-
-  if (targetCount === 2) {
-    for (let d1 = 0; d1 < orderedDays.length; d1++) {
-      const dayA = orderedDays[d1];
-      const listA = candidatesByDay.get(dayA)!;
-      for (let d2 = d1 + 1; d2 < orderedDays.length; d2++) {
-        const dayB = orderedDays[d2];
-        const listB = candidatesByDay.get(dayB)!;
-        const spacing = evaluateDaySpacing([dayA, dayB]);
-
-        for (const a of listA) {
-          for (const b of listB) {
-            const unionMask = a.mask | b.mask;
-            const combo: ScoredCombo = {
-              picks: [a, b],
-              unionMask,
-              unionCount:
-                memberIdByBit.length > 0
-                  ? popcountBigInt(unionMask)
-                  : Math.max(a.availableCount, b.availableCount),
-              sumCount: a.availableCount + b.availableCount,
-              timeTierSum: a.timeTier + b.timeTier,
-              consecutivePairs: spacing.consecutivePairs,
-              circularGapSumSq: spacing.circularGapSumSq,
-              minLinearGap: spacing.minLinearGap,
-              partialSum: a.slot.partialCount + b.slot.partialCount,
-            };
-            if (isBetterCombo(combo, bestCombo)) {
-              bestCombo = combo;
-            }
-          }
-        }
-      }
-    }
-  } else {
-    for (let d1 = 0; d1 < orderedDays.length; d1++) {
-      const dayA = orderedDays[d1];
-      const listA = candidatesByDay.get(dayA)!;
-      for (let d2 = d1 + 1; d2 < orderedDays.length; d2++) {
-        const dayB = orderedDays[d2];
-        const listB = candidatesByDay.get(dayB)!;
-        for (let d3 = d2 + 1; d3 < orderedDays.length; d3++) {
-          const dayC = orderedDays[d3];
-          const listC = candidatesByDay.get(dayC)!;
-          const spacing = evaluateDaySpacing([dayA, dayB, dayC]);
-
-          for (const a of listA) {
-            for (const b of listB) {
-              const maskAB = a.mask | b.mask;
-              const sumAB = a.availableCount + b.availableCount;
-              const tierAB = a.timeTier + b.timeTier;
-              const partialAB = a.slot.partialCount + b.slot.partialCount;
-
-              for (const c of listC) {
-                const unionMask = maskAB | c.mask;
-                const combo: ScoredCombo = {
-                  picks: [a, b, c],
-                  unionMask,
-                  unionCount:
-                    memberIdByBit.length > 0
-                      ? popcountBigInt(unionMask)
-                      : Math.max(a.availableCount, b.availableCount, c.availableCount),
-                  sumCount: sumAB + c.availableCount,
-                  timeTierSum: tierAB + c.timeTier,
-                  consecutivePairs: spacing.consecutivePairs,
-                  circularGapSumSq: spacing.circularGapSumSq,
-                  minLinearGap: spacing.minLinearGap,
-                  partialSum: partialAB + c.slot.partialCount,
-                };
-                if (isBetterCombo(combo, bestCombo)) {
-                  bestCombo = combo;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if (!bestCombo) {
-    return emptyResult;
-  }
-
-  const uniqueMemberIds: string[] = [];
-  for (let bit = 0; bit < memberIdByBit.length; bit++) {
-    if ((bestCombo.unionMask & (1n << BigInt(bit))) !== 0n) {
-      uniqueMemberIds.push(memberIdByBit[bit]);
-    }
-  }
-
-  return {
-    status: 'OK',
-    sessionCount: targetCount,
-    minPlayers: effectiveMinPlayers,
-    sessions: bestCombo.picks.map((p) => p.slot),
-    uniqueMemberIds,
-    unionCount: bestCombo.unionCount,
-    totalParticipations: bestCombo.sumCount,
-  };
+  const intervals = mergeContiguousBusyHours(busyHours);
+  if (intervals.length === 0) return '';
+  return intervals.map((iv) => `${iv.startHour}–${iv.endHour}h`).join(', ');
 }

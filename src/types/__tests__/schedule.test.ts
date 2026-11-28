@@ -81,12 +81,18 @@ describe('Phase 1 — Domain Types & Permission Matrix (src/types/schedule.ts)',
   });
 });
 
-describe('Phase 1 — SQL Migration Security & Schema Contract', () => {
-  const migrationPath = resolve(
+describe('Phase 1 & Stage C — SQL Migration Security & Schema Contract', () => {
+  const migration001Path = resolve(
     process.cwd(),
     'supabase/migrations/001_club_schedule_schema.sql'
   );
-  const sql = readFileSync(migrationPath, 'utf8');
+  const migration002Path = resolve(
+    process.cwd(),
+    'supabase/migrations/002_cleanup_and_delete_rpcs.sql'
+  );
+  const sql = readFileSync(migration001Path, 'utf8');
+  const sql002 = readFileSync(migration002Path, 'utf8');
+  const combinedSql = `${sql}\n${sql002}`;
 
   it('khởi tạo pgcrypto trong schema extensions và có đủ 3 bảng cốt lõi', () => {
     expect(sql).toMatch(/create extension if not exists pgcrypto with schema extensions;/i);
@@ -115,16 +121,22 @@ describe('Phase 1 — SQL Migration Security & Schema Contract', () => {
     expect(membersGrant?.[1]).toMatch(/\bhas_pin\b/i);
   });
 
-  it('mọi RPC SECURITY DEFINER đều đặt SET search_path = public, extensions và không dùng crypt() trần', () => {
-    const definerBlocks = sql.match(/security definer[\s\S]*?as \$\$/gi) ?? [];
-    expect(definerBlocks.length).toBeGreaterThanOrEqual(10);
+  it('mọi RPC SECURITY DEFINER (cả 001 và 002) đều đặt SET search_path = public, extensions và không dùng crypt() trần', () => {
+    const definerBlocks = combinedSql.match(/security definer[\s\S]*?as \$\$/gi) ?? [];
+    expect(definerBlocks.length).toBeGreaterThanOrEqual(15);
     for (const block of definerBlocks) {
       expect(block).toMatch(/set search_path = public, extensions/i);
     }
 
     // Đảm bảo mọi lời gọi crypt( hoặc gen_salt( đều có tiền tố extensions.
-    const rawCryptCalls = sql.match(/(?<!extensions\.)\b(crypt|gen_salt)\s*\(/gi) ?? [];
+    const rawCryptCalls = combinedSql.match(/(?<!extensions\.)\b(crypt|gen_salt)\s*\(/gi) ?? [];
     expect(rawCryptCalls).toEqual([]);
+
+    // Đảm bảo đủ các hàm Stage C trong migration 002
+    expect(sql002).toMatch(/create or replace function public\.cleanup_stale_records\(\)/i);
+    expect(sql002).toMatch(/create or replace function public\.delete_club_with_pin\(/i);
+    expect(sql002).toMatch(/create or replace function public\.delete_room_with_pin\(/i);
+    expect(sql002).toMatch(/raise exception 'MAX_ACTIVE_ROOMS_REACHED';/);
   });
 
   it('upsert_member_schedule kiểm tra khóa tuần, PIN cá nhân, định dạng busy_slots, trạng thái active và dùng ON CONFLICT ON CONSTRAINT', () => {
@@ -147,9 +159,9 @@ describe('Phase 1 — SQL Migration Security & Schema Contract', () => {
     expect(membersPub?.[1]).not.toMatch(/\bhas_pin\b/i);
   });
 
-  it('mọi mã lỗi raise exception trong SQL khớp 1-1 với CLUB_RPC_ERROR_CODES trong TypeScript', () => {
+  it('mọi mã lỗi raise exception trong SQL (001 + 002) khớp 1-1 với CLUB_RPC_ERROR_CODES trong TypeScript', () => {
     const sqlCodes = Array.from(
-      new Set(Array.from(sql.matchAll(/raise exception '([A-Z0-9_]+)'/g), (m) => m[1]))
+      new Set(Array.from(combinedSql.matchAll(/raise exception '([A-Z0-9_]+)'/g), (m) => m[1]))
     ).sort();
     const tsCodes = [...CLUB_RPC_ERROR_CODES].sort();
     expect(sqlCodes).toEqual(tsCodes);

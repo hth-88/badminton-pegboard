@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CalendarCheck2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -9,8 +8,6 @@ import {
 import {
   formatHourPoint,
   formatWindowLabel,
-  MIN_SESSION_PLAYERS,
-  suggestWeeklySessions,
 } from '../../engine/scheduleEngine';
 import type { useClubSchedule } from '../../hooks/useClubSchedule';
 import {
@@ -19,7 +16,6 @@ import {
   SESSION_DURATION_OPTIONS,
   type DayOfWeek,
   type HeatmapSlot,
-  type ResolvedUiPermissions,
   type ScheduleHour,
 } from '../../types/schedule';
 import { StatusPill } from '../ui/Primitives';
@@ -31,7 +27,6 @@ import {
 
 export interface ScheduleHeatmapProps {
   schedule: ReturnType<typeof useClubSchedule>;
-  uiPermissions?: ResolvedUiPermissions;
   onSelectHeatmapSlot: (
     slot: HeatmapSlot,
     preselectedMemberIds?: readonly string[],
@@ -41,7 +36,6 @@ export interface ScheduleHeatmapProps {
 
 export const ScheduleHeatmap: React.FC<ScheduleHeatmapProps> = ({
   schedule,
-  uiPermissions,
   onSelectHeatmapSlot,
 }) => {
   const {
@@ -49,19 +43,10 @@ export const ScheduleHeatmap: React.FC<ScheduleHeatmapProps> = ({
     durationHours,
     submissionSummary,
     heatmapSlots,
-    isHost,
     setDurationHours,
   } = schedule;
 
-  const canFinalize = uiPermissions ? uiPermissions.canFinalizeBookingAndRooms : isHost;
-
   const [showUnsubmittedList, setShowUnsubmittedList] = useState(false);
-  const [selectedSessionCount, setSelectedSessionCount] = useState<2 | 3 | null>(null);
-
-  const sessionSuggestion = useMemo(() => {
-    if (selectedSessionCount === null) return null;
-    return suggestWeeklySessions(heatmapSlots, selectedSessionCount, MIN_SESSION_PLAYERS);
-  }, [heatmapSlots, selectedSessionCount]);
 
   const weekDisplay = useMemo(() => formatWeekKeyDisplay(weekKey), [weekKey]);
 
@@ -180,124 +165,15 @@ export const ScheduleHeatmap: React.FC<ScheduleHeatmapProps> = ({
         </div>
       </div>
 
-      {/* 2. Khối gọn duy nhất: Gợi ý xếp buổi (2 buổi | 3 buổi — bấm chọn mới hiện) */}
+      {/* 2. Lưới Lịch rảnh đơn sắc (--color-accent) */}
       <div className="ui-card p-4 md:p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <CalendarCheck2
-              className="w-5 h-5 shrink-0"
-              style={{ color: 'var(--color-accent)' }}
-            />
-            <h3
-              className="text-[16px] font-bold truncate"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              Gợi ý xếp buổi
-            </h3>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Chọn số buổi gợi ý trong tuần"
-            className="ui-segmented-track grid grid-cols-2 sm:inline-flex items-center gap-1 shrink-0"
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h3
+            className="text-[16px] font-bold"
+            style={{ color: 'var(--text-primary)' }}
           >
-            {([2, 3] as const).map((count) => {
-              const active = selectedSessionCount === count;
-              return (
-                <button
-                  key={count}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() =>
-                    setSelectedSessionCount((prev) => (prev === count ? null : count))
-                  }
-                  className="min-h-[44px] px-4 rounded-xl text-[14px] font-bold tabular-nums transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--color-accent)' : 'transparent',
-                    color: active ? 'var(--text-on-accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {count} buổi
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {sessionSuggestion && (
-          <div className="pt-1 space-y-2">
-            {sessionSuggestion.status === 'INSUFFICIENT_PLAYERS' ? (
-              <div
-                className="ui-tile px-3.5 py-3 text-[14px]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Không đủ người xếp lịch (cần tối thiểu 4 người/buổi)
-              </div>
-            ) : (
-              sessionSuggestion.sessions.map((slot, idx) => (
-                <div
-                  key={`${slot.dayOfWeek}-${slot.startHour}`}
-                  className="ui-tile min-h-[52px] px-3.5 py-2 flex items-center justify-between gap-3"
-                >
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[14px]">
-                    <span
-                      className="font-bold tabular-nums"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {formatWindowLabel(slot.dayOfWeek, slot.startHour, slot.endHour)}
-                    </span>
-                    <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
-                      ·
-                    </span>
-                    <span
-                      className="font-semibold tabular-nums"
-                      style={{ color: 'var(--color-accent)' }}
-                    >
-                      {slot.freeCount}/{slot.submittedCount} người
-                    </span>
-                  </div>
-
-                  {canFinalize && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSelectHeatmapSlot(
-                          slot,
-                          slot.fullFreeMemberIds,
-                          `Buổi ${idx + 1}`
-                        )
-                      }
-                      aria-label={`Đưa vào buổi: ${formatWindowLabel(
-                        slot.dayOfWeek,
-                        slot.startHour,
-                        slot.endHour
-                      )}`}
-                      className="ui-btn ui-btn-primary px-3.5 shrink-0 text-[14px]"
-                    >
-                      Đưa vào buổi
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Lưới Heatmap đơn sắc (--color-accent) */}
-      <div className="ui-card p-4 md:p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            <h3
-              className="text-[16px] font-bold"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              Bản đồ người rảnh ({durationHours}h/ca)
-            </h3>
-            <p className="text-[14px]" style={{ color: 'var(--text-secondary)' }}>
-              Chạm vào bất kỳ ô nào để xem danh sách rảnh / vào muộn / về sớm và chốt kèo
-            </p>
-          </div>
+            Lịch rảnh
+          </h3>
 
           {/* Chú giải 5 bậc opacity đơn sắc --color-accent */}
           <div className="flex items-center gap-1.5 text-[12px] shrink-0" style={{ color: 'var(--text-muted)' }}>
@@ -378,7 +254,7 @@ export const ScheduleHeatmap: React.FC<ScheduleHeatmapProps> = ({
                             </span>
                             {slot.partialCount > 0 && (
                               <span className="text-[12px] tabular-nums leading-tight opacity-85">
-                                +{slot.partialCount} kíp
+                                +{slot.partialCount}
                               </span>
                             )}
                           </button>

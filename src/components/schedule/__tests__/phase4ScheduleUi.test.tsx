@@ -24,8 +24,10 @@ import { FinalizeBookingSheet } from '../FinalizeBookingSheet';
 import { MyScheduleEditor } from '../MyScheduleEditor';
 import { ScheduleHeatmap } from '../ScheduleHeatmap';
 import { ScheduleView } from '../ScheduleView';
+import { CloudRoomModal } from '../../CloudRoomModal';
 import { CourtCard } from '../../CourtCard';
 import { QueueTab } from '../../QueueTab';
+import { isReusableEmptySession } from '../../../services/supabaseSync';
 import {
   buildBookingSheetGroups,
   buildFreshSessionWithPlayers,
@@ -224,6 +226,12 @@ function makeMockSchedule(params?: {
     updateSettingsAsHost: vi.fn(),
     attachActiveRoomAsHost: vi.fn(),
     detachActiveRoomAsHost: vi.fn(),
+    deleteActiveRoomAsHost: vi.fn().mockResolvedValue({ ok: true, error: null }),
+    deleteClubAsHost: vi.fn().mockResolvedValue({
+      data: { clubCode: 'CLB-TEST', deletedRoomCodes: ['CLBTEST-T3-19H'] },
+      error: null,
+      errorCode: null,
+    }),
     migrateLegacyRosterAsHost: vi.fn(),
     refreshSchedule: vi.fn(),
   };
@@ -559,6 +567,11 @@ describe('Phase 4 & Phase 5 — Schedule UI Helpers & Booking Bridge', () => {
     expect(isoLabel.title).toBe('2026-W48');
     expect(isoLabel.dateSublabel).toBeTruthy();
     expect(isoLabel.dayDateLabels[0]).toMatch(/^\d{2}\/\d{2}$/);
+
+    // Nhãn thân thiện Tuần này / Tuần sau dựa theo currentIsoWeek
+    expect(formatWeekKeyDisplay('2026-W48', '2026-W48').title).toBe('Tuần này');
+    expect(formatWeekKeyDisplay('2026-W49', '2026-W48').title).toBe('Tuần sau');
+    expect(formatWeekKeyDisplay('2026-W50', '2026-W48').title).toBe('W50');
   });
 
   it('xử lý trọn vẹn 3 kịch bản chốt kèo (Nạp thẳng, Gộp không trùng, Reset/Tạo phòng mới)', () => {
@@ -886,7 +899,7 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostUi.getNodeText(hostSlot09After)).toContain('Bận');
   });
 
-  it('ScheduleHeatmap Stage F: hiển thị đầy đủ từ 6h sáng, khối duy nhất Gợi ý xếp buổi (2 buổi | 3 buổi) đóng gọn mặc định, ẩn Đưa vào buổi với thành viên thường & khi < 4 người', () => {
+  it('ScheduleHeatmap Polish: tiêu đề gọn Lịch rảnh, bỏ hoàn toàn Gợi ý xếp buổi & chú thích dài, ô rảnh 1 phần chỉ hiện +1 không có chữ kíp', () => {
     const memberSchedule = makeMockSchedule({ role: 'CLUB_MEMBER' });
     const memberHtml = renderToStaticMarkup(
       <ScheduleHeatmap schedule={memberSchedule} onSelectHeatmapSlot={() => {}} />
@@ -897,97 +910,24 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(memberHtml).toContain('2h');
     expect(memberHtml).toContain('3h');
     expect(memberHtml).toContain('6h–8h');
-    expect(memberHtml).not.toContain('Mở rộng sáng sớm');
-    expect(memberHtml).toContain('Gợi ý xếp buổi');
-    expect(memberHtml).toContain('2 buổi');
-    expect(memberHtml).toContain('3 buổi');
+    expect(memberHtml).toContain('Lịch rảnh');
+    expect(memberHtml).not.toContain('Bản đồ người rảnh');
+    expect(memberHtml).not.toContain('Chạm vào bất kỳ ô nào');
+    expect(memberHtml).not.toContain('Gợi ý xếp buổi');
+    expect(memberHtml).not.toContain('2 buổi');
+    expect(memberHtml).not.toContain('3 buổi');
     expect(memberHtml).not.toContain('Top khung giờ vàng');
     expect(memberHtml).not.toContain('Gợi ý chia 2 ca tối ưu');
-    // Mặc định đóng gọn: chưa bung buổi gợi ý
-    expect(memberHtml).not.toContain('Đưa vào buổi');
+    // Ô T3 19h–21h có m2 bận 19h (partialCount = 1) -> chỉ hiện "+1", bỏ hẳn chữ "kíp"
+    expect(memberHtml).toContain('>+1<');
+    expect(memberHtml).not.toContain('kíp');
     expect(memberHtml).toContain('ui-heatmap-4');
     expect(memberHtml).not.toMatch(/bg-(emerald|rose|amber|blue|violet|indigo|cyan|purple)-/);
-
-    // Tương tác mở 2 buổi / 3 buổi và bấm lại để thu gọn cho CLUB_HOST
-    const hostSchedule = makeMockSchedule({ role: 'CLUB_HOST' });
-    const onSelectSlot = vi.fn();
-    const hostUi = createInteractiveTreeHarness(ScheduleHeatmap, {
-      schedule: hostSchedule,
-      onSelectHeatmapSlot: onSelectSlot,
-    });
-
-    expect(hostUi.text()).not.toContain('Đưa vào buổi');
-
-    const btn2 = hostUi.findAll(
-      (n) => n.type === 'button' && hostUi.getNodeText(n) === '2 buổi'
-    )[0];
-    const btn3 = hostUi.findAll(
-      (n) => n.type === 'button' && hostUi.getNodeText(n) === '3 buổi'
-    )[0];
-
-    // Bấm 2 buổi -> bung đúng 2 dòng kèm nút Đưa vào buổi cho Host
-    (btn2.props.onClick as () => void)();
-    expect(
-      hostUi.findAll((n) => n.type === 'button' && hostUi.getNodeText(n) === 'Đưa vào buổi')
-    ).toHaveLength(2);
-
-    // Chuyển sang 3 buổi -> bung đúng 3 dòng kèm nút Đưa vào buổi
-    (btn3.props.onClick as () => void)();
-    const pickButtons3 = hostUi.findAll(
-      (n) => n.type === 'button' && hostUi.getNodeText(n) === 'Đưa vào buổi'
-    );
-    expect(pickButtons3).toHaveLength(3);
-    (pickButtons3[0].props.onClick as () => void)();
-    expect(onSelectSlot).toHaveBeenCalledTimes(1);
-
-    // Bấm lại nút 3 buổi đang chọn -> thu gọn hoàn toàn
-    const btn3Active = hostUi.findAll(
-      (n) => n.type === 'button' && hostUi.getNodeText(n) === '3 buổi'
-    )[0];
-    (btn3Active.props.onClick as () => void)();
-    expect(hostUi.text()).not.toContain('Đưa vào buổi');
-
-    // Với thành viên thường: bấm 2 buổi vẫn xem được khung giờ gợi ý nhưng KHÔNG hiện nút Đưa vào buổi
-    const memberUi = createInteractiveTreeHarness(ScheduleHeatmap, {
-      schedule: memberSchedule,
-      onSelectHeatmapSlot: () => {},
-    });
-    const memberBtn2 = memberUi.findAll(
-      (n) => n.type === 'button' && memberUi.getNodeText(n) === '2 buổi'
-    )[0];
-    (memberBtn2.props.onClick as () => void)();
-    expect(memberUi.text()).toContain('/4 người');
-    expect(memberUi.text()).not.toContain('Đưa vào buổi');
-
-    // Khi < 4 người nộp lịch: chỉ hiện đúng thông báo ngắn và KHÔNG hiện nút Đưa vào buổi
-    const underMinSchedule = makeMockSchedule({ role: 'CLUB_HOST' });
-    const onlyTwoEntries = {
-      m1: underMinSchedule.weekEntriesByMemberId.m1,
-      m2: underMinSchedule.weekEntriesByMemberId.m2,
-    };
-    underMinSchedule.heatmapSlots = computeHeatmap({
-      members: underMinSchedule.members,
-      entriesByMemberId: onlyTwoEntries,
-      durationHours: 2,
-      minPlayersPerShift: 4,
-    });
-    const underMinUi = createInteractiveTreeHarness(ScheduleHeatmap, {
-      schedule: underMinSchedule,
-      onSelectHeatmapSlot: () => {},
-    });
-    const underBtn2 = underMinUi.findAll(
-      (n) => n.type === 'button' && underMinUi.getNodeText(n) === '2 buổi'
-    )[0];
-    (underBtn2.props.onClick as () => void)();
-    expect(underMinUi.text()).toContain(
-      'Không đủ người xếp lịch (cần tối thiểu 4 người/buổi)'
-    );
-    expect(underMinUi.text()).not.toContain('Đưa vào buổi');
   });
 
-  it('FinalizeBookingSheet: phân tách Rảnh trọn buổi & Bận 1 kíp, ẩn nút chốt với thành viên thường và mở đủ 3 kịch bản cho CLUB_HOST', () => {
+  it('FinalizeBookingSheet: phân tách Rảnh trọn buổi & Rảnh một phần (+n) kèm badge đỏ Bận XX–YYh, ẩn nút chốt với thành viên thường và mở đủ 3 kịch bản cho CLUB_HOST', () => {
     const schedule = makeMockSchedule({ role: 'CLUB_MEMBER' });
-    // Khung T3 19h–21h: m1, m3, m4 rảnh trọn buổi (3 người); m2 bận 19h rảnh 20h -> Vào muộn (1 người); m5 chưa nộp
+    // Khung T3 19h–21h: m1, m3, m4 rảnh trọn buổi (3 người); m2 bận 19h rảnh 20h -> Bận 19–20h (1 người); m5 chưa nộp
     const tuesday19Slot = schedule.heatmapSlots.find(
       (s) => s.dayOfWeek === 1 && s.startHour === 19
     )!;
@@ -996,10 +936,12 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     const groups = buildBookingSheetGroups({
       slot: tuesday19Slot,
       members: schedule.activeMembers,
+      entriesByMemberId: schedule.weekEntriesByMemberId,
     });
     expect(groups.fullFreeMembers).toHaveLength(3);
     expect(groups.partialBusyItems).toHaveLength(1);
-    expect(groups.partialBusyItems[0].tagLabelVi).toBe('Vào muộn');
+    expect(groups.partialBusyItems[0].busyRangesText).toBe('19–20h');
+    expect(groups.partialBusyItems[0].busyLabelVi).toBe('Bận 19–20h');
     expect(groups.defaultCheckedIds).toEqual(groups.fullFreeMembers.map((m) => m.id));
 
     const memberPerms = resolveUiPermissions({
@@ -1024,8 +966,11 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
       />
     );
     expect(memberHtml).toContain('Rảnh trọn buổi (3)');
-    expect(memberHtml).toContain('Bận 1 kíp / vào muộn - về sớm (1)');
-    expect(memberHtml).toContain('Vào muộn');
+    expect(memberHtml).toContain('Rảnh một phần (+1)');
+    expect(memberHtml).toContain('Bận 19–20h');
+    expect(memberHtml).not.toContain('Vào muộn');
+    expect(memberHtml).not.toContain('Về sớm');
+    expect(memberHtml).not.toContain('kíp');
     expect(memberHtml).not.toContain('Chốt kèo &amp; Đưa vào Hàng chờ');
 
     // Với CLUB_HOST khi phòng trống (Kịch bản 1 & 3)
@@ -1139,9 +1084,36 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
     expect(hostViewHtml).toContain('Bảng điều khiển Quản trị CLB');
     expect(hostViewHtml).toContain('Thành viên tự thêm tên');
     expect(hostViewHtml).toContain('Khóa sổ tuần 2026-W48');
+    expect(hostViewHtml).toContain('Phòng LIVE đang ghim trên CLB (1/3)');
+    expect(hostViewHtml).toContain('Xóa CLB');
     expect(hostViewHtml).toContain('Reset PIN');
     expect(hostViewHtml).toContain('Hiện thành viên đã ẩn (1)');
     expect(hasNestedUiCard(hostViewHtml)).toBe(false);
+
+    // Banner khóa sổ rút gọn đúng 3 chữ "Đã khóa lịch"
+    const lockedSchedule = makeMockSchedule({ role: 'CLUB_MEMBER', isLocked: true });
+    const lockedPerms = resolveUiPermissions({
+      roomRole: 'OFFLINE',
+      clubRole: 'CLUB_MEMBER',
+      clubSettings: lockedSchedule.club?.settings,
+      isCurrentWeekLocked: true,
+    });
+    const lockedViewHtml = renderToStaticMarkup(
+      <ScheduleView
+        schedule={lockedSchedule}
+        uiPermissions={lockedPerms}
+        roomCode={null}
+        roomRole="OFFLINE"
+        sessionPlayers={[]}
+        maleBonus={1.5}
+        onJoinLiveRoom={() => {}}
+        onPushPlayersToQueue={() => {}}
+        onResetAndPushPlayersToQueue={() => {}}
+        onCreateClubRoomWithPlayers={async () => ({ ok: true })}
+      />
+    );
+    expect(lockedViewHtml).toContain('Đã khóa lịch');
+    expect(lockedViewHtml).not.toContain('Tuần lịch này đã được Host khóa sổ');
 
     // Kiểm chứng bấm vào pill Mã CLB copy link ?club=CLB-TEST vào clipboard & gọi toast "Đã chép link mời (CLB-TEST)"
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
@@ -1554,5 +1526,114 @@ describe('Phase 4 & Phase 5 — Rendered UI Invariants & 5 UX Refinements', () =
         writable: true,
       });
     }
+  });
+
+  it('Stage C — Xác nhận xóa CLB (mã CLB + PIN), xóa phòng trong CloudRoomModal và nhận diện phòng trống isReusableEmptySession', async () => {
+    const emptyState = createInitialSessionState();
+    expect(isReusableEmptySession(emptyState)).toBe(true);
+    expect(
+      isReusableEmptySession({
+        ...emptyState,
+        players: [
+          {
+            id: 'p1',
+            name: 'An',
+            sex: 'M',
+            rank: 'tb',
+            status: 'ACTIVE',
+            assignedPool: 'ALL',
+            gamesPlayed: 0,
+            virtualGamesOffset: 0,
+            waitStreak: 0,
+            lastPlayedAt: 0,
+            singlesCount: 0,
+            noSingles: false,
+            joinedAt: 1,
+          },
+        ],
+      })
+    ).toBe(false);
+
+    // 1. ClubHostPanel: bấm Xóa CLB -> bắt nhập đúng mã CLB + PIN Host mới cho submit
+    const hostSchedule = makeMockSchedule({ role: 'CLUB_HOST' });
+    const hostPerms = resolveUiPermissions({
+      roomRole: 'OFFLINE',
+      clubRole: 'CLUB_HOST',
+      clubSettings: hostSchedule.club?.settings,
+    });
+    const onRoomDeleted = vi.fn();
+    const panelUi = createInteractiveTreeHarness(ClubHostPanel, {
+      schedule: hostSchedule,
+      uiPermissions: hostPerms,
+      maleBonus: 1.5,
+      onRoomDeleted,
+    });
+
+    const openDelClubBtn = panelUi.findAll(
+      (n) => n.type === 'button' && panelUi.getNodeText(n) === 'Xóa CLB'
+    )[0];
+    (openDelClubBtn.props.onClick as () => void)();
+    expect(panelUi.text()).toContain('Xóa vĩnh viễn CLB "CLB Bách Khoa"');
+
+    const getConfirmBtn = () =>
+      panelUi.findAll(
+        (n) => n.type === 'button' && panelUi.getNodeText(n) === 'Xác nhận xóa CLB'
+      )[0];
+    expect(getConfirmBtn().props.disabled).toBe(true);
+
+    const codeInput = panelUi.findAll(
+      (n) => n.type === 'input' && n.props.id === 'delete-club-confirm-code'
+    )[0];
+    const pinInput = panelUi.findAll(
+      (n) => n.type === 'input' && n.props.id === 'delete-club-confirm-pin'
+    )[0];
+    (codeInput.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: 'CLB-TEST' },
+    });
+    (pinInput.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: '9999' },
+    });
+    expect(getConfirmBtn().props.disabled).toBe(false);
+
+    const delForm = panelUi.findAll((n) => n.type === 'form')[0];
+    await (delForm.props.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({
+      preventDefault: () => {},
+    });
+    expect(hostSchedule.deleteClubAsHost).toHaveBeenCalledWith({
+      confirmClubCode: 'CLB-TEST',
+      confirmHostPin: '9999',
+    });
+    expect(onRoomDeleted).toHaveBeenCalledWith('CLBTEST-T3-19H');
+
+    // 2. CloudRoomModal: nút Xóa phòng có bước xác nhận trước khi gọi onDeleteRoom
+    const onDeleteRoom = vi.fn().mockResolvedValue({ ok: true });
+    const modalUi = createInteractiveTreeHarness(CloudRoomModal, {
+      isOpen: true,
+      onClose: () => {},
+      roomCode: 'SAN-49',
+      pinCode: '1234',
+      role: 'CO_HOST',
+      syncStatus: 'SYNCED',
+      errorMessage: null,
+      currentState: emptyState,
+      onCreateRoom: async () => ({ ok: true }),
+      onJoinRoom: async () => ({ ok: true, role: 'CO_HOST' as const }),
+      onLeaveRoom: () => {},
+      onUpgradeToCoHost: async () => ({ ok: true }),
+      onDeleteRoom,
+    });
+
+    const delRoomTrigger = modalUi.findAll(
+      (n) => n.type === 'button' && modalUi.getNodeText(n) === 'Xóa phòng'
+    )[0];
+    expect(delRoomTrigger).toBeDefined();
+    (delRoomTrigger.props.onClick as () => void)();
+    expect(modalUi.text()).toContain('Dữ liệu CLB & lịch tuần không bị ảnh hưởng');
+
+    const confirmDelRoomBtn = modalUi.findAll(
+      (n) => n.type === 'button' && modalUi.getNodeText(n) === 'Xác nhận xóa'
+    )[0];
+    await (confirmDelRoomBtn.props.onClick as () => Promise<void>)();
+    expect(onDeleteRoom).toHaveBeenCalledWith('SAN-49', undefined);
   });
 });

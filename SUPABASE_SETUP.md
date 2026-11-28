@@ -86,6 +86,26 @@ create policy "Public delete receipts"
 
 ---
 
+## BƯỚC 2C: CHẠY MIGRATION 002 — XÓA PHÒNG / XÓA CLB CÓ PIN & CHỐNG SPAM RÁC
+1. Mở file [supabase/migrations/002_cleanup_and_delete_rpcs.sql](supabase/migrations/002_cleanup_and_delete_rpcs.sql) trong dự án.
+2. Trong Supabase Dashboard -> **SQL Editor** -> bấm **"New Query"**, dán toàn bộ nội dung file `002_cleanup_and_delete_rpcs.sql` và bấm **"Run"** (chạy sau Bước 2 và Bước 2B).
+3. Script bổ sung an toàn (idempotent, mọi hàm `SECURITY DEFINER` đều khóa `SET search_path = public, extensions`):
+   - `delete_club_with_pin(p_club_code, p_host_pin)`: xác thực `host_pin_hash` của CLB, xóa cascade `member_schedules`, `club_members`, các phòng thuộc CLB trong `public.badminton_rooms` và dòng `clubs`.
+   - `delete_room_with_pin(p_room_code, p_pin)`: xác thực khớp Room PIN (`badminton_rooms.pin_code`) **hoặc** `host_pin_hash` của CLB cha chứa phòng đó; xóa dòng phòng và tự gỡ mã phòng khỏi `clubs.active_rooms`.
+   - `cleanup_stale_records()`: tự động dọn phòng trống (`0 người`) không cập nhật quá `24 hours`, phòng cũ quá `14 days`, và gỡ mã phòng không còn tồn tại khỏi `clubs.active_rooms` (được gọi nhẹ tự động mỗi khi tạo phòng/CLB mới).
+   - Cập nhật `upsert_club_active_room`: giới hạn tối đa **3 phòng LIVE** hoạt động cùng lúc trên mỗi CLB (`MAX_ACTIVE_ROOMS_REACHED`).
+4. **(Tùy chọn) Lập lịch dọn rác định kỳ hàng ngày với `pg_cron`:** Nếu dự án Supabase của bạn đã bật extension `pg_cron` (Database -> Extensions -> `pg_cron`), có thể chạy thêm đoạn SQL tùy chọn sau trong SQL Editor:
+   ```sql
+   create extension if not exists pg_cron with schema extensions;
+   select cron.schedule(
+     'badminton-daily-stale-cleanup',
+     '15 20 * * *', -- 03:15 sáng giờ Việt Nam (UTC+7)
+     $$select public.cleanup_stale_records();$$
+   );
+   ```
+
+---
+
 ## BƯỚC 3: LẤY THÔNG TIN KẾT NỐI (URL & ANON KEY)
 1. Vào menu **Project Settings** (icon Bánh răng góc dưới bên trái) -> Chọn mục **API**.
 2. Sao chép 2 thông tin:

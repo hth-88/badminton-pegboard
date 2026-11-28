@@ -4,6 +4,7 @@ import {
   getCachedCloudClubMembers,
   getHostPrivateMetaMap,
   migrateLocalRosterToCloud,
+  purgeClubLocalCache,
   removeHostMemberPrivateMeta,
   setActiveClubCode,
   upsertHostMemberPrivateMeta,
@@ -16,7 +17,7 @@ import {
   computeHeatmap,
   copyFixedScheduleToWeek,
   copyFixedSlotsForMember,
-  getIsoWeekKeyFromDate,
+  getDefaultNextIsoWeekKey,
   getScheduleSubmissionSummary,
   isValidWeekKey,
   rankGoldenSlots,
@@ -28,6 +29,7 @@ import {
 import {
   createClub,
   deleteClubMemberByHost,
+  deleteClubWithPin,
   fetchClubMembers,
   fetchClubScheduleBundle,
   fetchWeekSchedules,
@@ -46,6 +48,7 @@ import {
   verifyMemberPin,
   type ClubSyncResult,
 } from '../services/clubScheduleSync';
+import { deleteRoomReceipts, deleteRoomWithPin } from '../services/supabaseSync';
 import type { BadmintonRank, Sex } from '../types/badminton';
 import {
   DEFAULT_CLUB_SETTINGS,
@@ -96,7 +99,7 @@ function readStoredContext(): StoredClubScheduleContext | null {
     const weekKey =
       typeof parsed.weekKey === 'string' && isValidWeekKey(parsed.weekKey)
         ? parsed.weekKey
-        : getIsoWeekKeyFromDate(new Date());
+        : getDefaultNextIsoWeekKey(new Date());
     const durationCandidate = Number(parsed.durationHours);
     const durationHours: SessionDurationHours = (
       SESSION_DURATION_OPTIONS as readonly number[]
@@ -255,6 +258,55 @@ function toEntryMap(entries: readonly MemberScheduleEntry[]): Record<string, Mem
   return map;
 }
 
+function purgeDeletedClubStorage(clubCode: string, activeWeekKey?: WeekKey): void {
+  const clean = normalizeClubCode(clubCode);
+  if (!clean) return;
+
+  purgeClubLocalCache(clean);
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(`${STORAGE_PREFIX_CLUB_META_CACHE}${clean}`);
+      localStorage.removeItem(`${STORAGE_PREFIX_CLUB_WEEK_CACHE}${clean}_FIXED`);
+      if (activeWeekKey) {
+        localStorage.removeItem(`${STORAGE_PREFIX_CLUB_WEEK_CACHE}${clean}_${activeWeekKey}`);
+      }
+      if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+        const prefix = `${STORAGE_PREFIX_CLUB_WEEK_CACHE}${clean}_`;
+        const keysToDelete: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(prefix)) {
+            keysToDelete.push(k);
+          }
+        }
+        for (const k of keysToDelete) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      // Bỏ qua lỗi storage
+    }
+  }
+
+  const store = readSessionPins();
+  let pinChanged = false;
+  if (clean in store.hostPins) {
+    delete store.hostPins[clean];
+    pinChanged = true;
+  }
+  const memberPrefix = `${clean}::`;
+  for (const mk of Object.keys(store.memberPins)) {
+    if (mk.startsWith(memberPrefix)) {
+      delete store.memberPins[mk];
+      pinChanged = true;
+    }
+  }
+  if (pinChanged) {
+    writeSessionPins(store);
+  }
+}
+
 function isNotOlderIso(
   incomingIso: string | undefined,
   existingIso: string | undefined
@@ -288,8 +340,8 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
         : null;
     const defaultWeek =
       explicitInitialWeek ||
-      savedForClub?.weekKey ||
-      getIsoWeekKeyFromDate(options.nowDate ?? new Date());
+      (savedForClub && savedForClub.weekKey !== 'FIXED' ? savedForClub.weekKey : null) ||
+      getDefaultNextIsoWeekKey(options.nowDate ?? new Date());
     const cachedClub = resolvedCode ? getCachedClubMeta(resolvedCode) : null;
     const durationHours =
       savedForClub?.durationHours ??
@@ -459,6 +511,34 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
     const unsubscribe = subscribeToClubSchedule(clubCode, {
       onClubChange: (evt) => {
         if (evt.eventType === 'DELETE') {
+          purgeDeletedClubStorage(clubCode, weekKeyRef.current);
+          clubCodeRef.current = null;
+          hasExplicitDurationRef.current = false;
+          skipInitialFetchForClubRef.current = null;
+          writeStoredContext(null);
+          setClubCode(null);
+          setClub(null);
+          setMembers([]);
+          setWeekEntriesByMemberId({});
+          setFixedEntriesByMemberId({});
+          setPrivateMetaMap({});
+          setSelectedMemberId(null);
+          setHostPin(null);
+          setSyncState('IDLE');
+          setErrorMessage(null);
+          if (typeof window !== 'undefined' && window.history?.replaceState) {
+            try {
+              const url = new URL(window.location.href);
+              if (url.searchParams.has('club')) {
+                url.searchParams.delete('club');
+                const search = url.searchParams.toString();
+                const cleanUrl = url.pathname + (search ? `?${search}` : '') + url.hash;
+                window.history.replaceState({}, '', cleanUrl);
+              }
+            } catch {
+              // Bỏ qua lỗi URL trong môi trường test
+            }
+          }
           return;
         }
         setClub((prev) => {
@@ -1727,6 +1807,101 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
     [hostPin, evictStaleHostPin]
   );
 
+  const deleteActiveRoomAsHost = useCallback(
+    async (
+      roomCodeToDelete: string,
+      fallbackRoomPin?: string | null
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      const cleanRoom = roomCodeToDelete.trim().toUpperCase();
+      const pinToUse = (hostPin || fallbackRoomPin || '').trim();
+      if (!cleanRoom) {
+        return { ok: false, error: 'Mã phòng sân không hợp lệ.' };
+      }
+      if (!pinToUse) {
+        return { ok: false, error: 'Chỉ Host mới có quyền xóa phòng trực tuyến này.' };
+      }
+
+      const res = await deleteRoomWithPin(cleanRoom, pinToUse);
+      if (res.ok) {
+        setClub((prev) => {
+          if (!prev) return prev;
+          const nextRooms = prev.activeRooms.filter(
+            (r) => r.roomCode.toUpperCase() !== cleanRoom
+          );
+          const updated = { ...prev, activeRooms: nextRooms };
+          saveCachedClubMeta(updated);
+          return updated;
+        });
+      }
+      return res;
+    },
+    [hostPin]
+  );
+
+  const deleteClubAsHost = useCallback(
+    async (params: {
+      confirmClubCode: string;
+      confirmHostPin: string;
+    }): Promise<ClubSyncResult<{ clubCode: string; deletedRoomCodes: string[] }>> => {
+      const activeCode = clubCodeRef.current;
+      if (!activeCode) {
+        return {
+          data: null,
+          error: 'Chưa kết nối CLB.',
+          errorCode: 'CLUB_NOT_FOUND',
+        };
+      }
+
+      const typedCode = normalizeClubCode(params.confirmClubCode);
+      if (typedCode !== activeCode) {
+        return {
+          data: null,
+          error: `Mã CLB xác nhận chưa khớp (cần nhập đúng "${activeCode}").`,
+          errorCode: 'INVALID_CLUB_CODE',
+        };
+      }
+
+      const cleanPin = params.confirmHostPin.trim();
+      if (!cleanPin) {
+        return {
+          data: null,
+          error: 'Vui lòng nhập mã PIN Quản trị CLB để xác nhận xóa.',
+          errorCode: 'INVALID_HOST_PIN',
+        };
+      }
+
+      const res = await deleteClubWithPin({
+        clubCode: activeCode,
+        hostPin: cleanPin,
+      });
+
+      if (res.error || !res.data) {
+        return res;
+      }
+
+      for (const rc of res.data.deletedRoomCodes) {
+        deleteRoomReceipts(rc).catch(() => {});
+      }
+
+      const currentWeek = weekKeyRef.current;
+      purgeDeletedClubStorage(activeCode, currentWeek);
+      setMemberPinsByKey((prev) => {
+        const prefix = `${activeCode}::`;
+        const next: Record<string, string> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!k.startsWith(prefix)) {
+            next[k] = v;
+          }
+        }
+        return next;
+      });
+      disconnectClub();
+
+      return res;
+    },
+    [disconnectClub]
+  );
+
   const migrateLegacyRosterAsHost = useCallback(
     async (opts: { force?: boolean } = {}) => {
       const activeCode = clubCodeRef.current;
@@ -1835,6 +2010,8 @@ export function useClubSchedule(options: UseClubScheduleOptions = {}) {
     updateSettingsAsHost,
     attachActiveRoomAsHost,
     detachActiveRoomAsHost,
+    deleteActiveRoomAsHost,
+    deleteClubAsHost,
     migrateLegacyRosterAsHost,
     refreshSchedule,
   };

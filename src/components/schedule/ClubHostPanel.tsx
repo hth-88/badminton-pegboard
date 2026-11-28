@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   ToggleLeft,
   ToggleRight,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import {
@@ -31,7 +33,10 @@ import {
 } from '../../engine/skillConfig';
 import type { useClubSchedule } from '../../hooks/useClubSchedule';
 import type { BadmintonRank, Sex } from '../../types/badminton';
-import type { ResolvedUiPermissions } from '../../types/schedule';
+import {
+  MAX_ACTIVE_ROOMS_PER_CLUB,
+  type ResolvedUiPermissions,
+} from '../../types/schedule';
 import { vibrateSuccess, vibrateWarning } from '../../utils/vibrate';
 import { normalizeSearchText } from '../../utils/searchText';
 import {
@@ -46,6 +51,8 @@ export interface ClubHostPanelProps {
   schedule: ReturnType<typeof useClubSchedule>;
   uiPermissions: ResolvedUiPermissions;
   maleBonus: number;
+  currentRoomCode?: string | null;
+  onRoomDeleted?: (deletedRoomCode: string) => void;
   onShowToast?: (message: string) => void;
 }
 
@@ -53,6 +60,7 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
   schedule,
   uiPermissions,
   maleBonus,
+  onRoomDeleted,
   onShowToast,
 }) => {
   const {
@@ -68,6 +76,8 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
     setMemberPersonalPin,
     copyClubFixedToWeekAsHost,
     detachActiveRoomAsHost,
+    deleteActiveRoomAsHost,
+    deleteClubAsHost,
     migrateLegacyRosterAsHost,
   } = schedule;
 
@@ -75,6 +85,16 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
   const [showInactive, setShowInactive] = useState(false);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
+
+  // Xác nhận xóa phòng LIVE của CLB
+  const [confirmDeleteRoomCode, setConfirmDeleteRoomCode] = useState<string | null>(null);
+  const [deleteRoomError, setDeleteRoomError] = useState<string | null>(null);
+
+  // Khu vực nguy hiểm: Xác nhận xóa vĩnh viễn CLB
+  const [showDeleteClubModal, setShowDeleteClubModal] = useState(false);
+  const [confirmClubCodeInput, setConfirmClubCodeInput] = useState('');
+  const [confirmClubHostPinInput, setConfirmClubHostPinInput] = useState('');
+  const [deleteClubError, setDeleteClubError] = useState<string | null>(null);
 
   // Modal chỉnh sửa chi tiết thành viên + Ghi chú kín localStorage
   const [editingMember, setEditingMember] = useState<MergedRosterMember | null>(null);
@@ -352,6 +372,55 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
     }
   };
 
+  const handleConfirmDeleteActiveRoom = async () => {
+    if (!confirmDeleteRoomCode) return;
+    const targetRoom = confirmDeleteRoomCode;
+    setBusyActionKey(`DEL_ROOM_${targetRoom}`);
+    setDeleteRoomError(null);
+    try {
+      const res = await deleteActiveRoomAsHost(targetRoom);
+      if (!res.ok) {
+        vibrateWarning();
+        setDeleteRoomError(res.error ?? 'Không thể xóa phòng trực tuyến này.');
+        return;
+      }
+      vibrateSuccess();
+      setConfirmDeleteRoomCode(null);
+      onRoomDeleted?.(targetRoom);
+      onShowToast?.(`Đã xóa vĩnh viễn phòng "${targetRoom}".`);
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleConfirmDeleteClub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clubCodeSnapshot = club.clubCode;
+    setBusyActionKey('DELETE_CLUB');
+    setDeleteClubError(null);
+    try {
+      const res = await deleteClubAsHost({
+        confirmClubCode: confirmClubCodeInput,
+        confirmHostPin: confirmClubHostPinInput,
+      });
+      if (res.error || !res.data) {
+        vibrateWarning();
+        setDeleteClubError(res.error ?? 'Không thể xóa CLB.');
+        return;
+      }
+      vibrateSuccess();
+      setShowDeleteClubModal(false);
+      setConfirmClubCodeInput('');
+      setConfirmClubHostPinInput('');
+      for (const rc of res.data.deletedRoomCodes) {
+        onRoomDeleted?.(rc);
+      }
+      onShowToast?.(`Đã xóa vĩnh viễn CLB "${clubCodeSnapshot}".`);
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
   return (
     <div className="ui-card p-4 md:p-5 space-y-4">
       {/* Header gọn của Bảng điều khiển Host */}
@@ -509,22 +578,23 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
           {club.activeRooms.length > 0 && (
             <div className="space-y-2">
               <div
-                className="text-[14px] font-semibold"
+                className="text-[14px] font-semibold tabular-nums"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Phòng LIVE đang ghim trên CLB ({club.activeRooms.length})
+                Phòng LIVE đang ghim trên CLB ({club.activeRooms.length}/{MAX_ACTIVE_ROOMS_PER_CLUB})
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {club.activeRooms.map((r) => (
                   <div
                     key={r.roomCode}
-                    className="ui-tile pl-3.5 pr-1.5 py-1 flex items-center gap-2 min-h-[44px]"
+                    className="ui-tile pl-3.5 pr-1.5 py-1 flex items-center gap-1 min-h-[44px]"
                   >
-                    <span className="text-[14px] font-semibold">
+                    <span className="text-[14px] font-semibold pr-1">
                       {r.label} (<span className="font-mono-tabular">{r.roomCode}</span>)
                     </span>
                     <button
                       type="button"
+                      title="Chỉ gỡ khỏi banner CLB (giữ phòng)"
                       onClick={() => {
                         void detachActiveRoomAsHost(r.roomCode).then((res) => {
                           if (!res.error) {
@@ -536,9 +606,22 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
                         });
                       }}
                       aria-label={`Gỡ phòng LIVE ${r.roomCode}`}
-                      className="ui-icon-btn w-11 h-11"
+                      className="ui-icon-btn w-10 h-10 min-w-[40px] min-h-[40px]"
                     >
                       <XCircle className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Xóa vĩnh viễn phòng trực tuyến này"
+                      onClick={() => {
+                        setDeleteRoomError(null);
+                        setConfirmDeleteRoomCode(r.roomCode);
+                      }}
+                      aria-label={`Xóa phòng LIVE ${r.roomCode}`}
+                      className="ui-icon-btn w-10 h-10 min-w-[40px] min-h-[40px]"
+                      style={{ color: 'var(--color-danger)' }}
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 ))}
@@ -763,8 +846,185 @@ export const ClubHostPanel: React.FC<ClubHostPanelProps> = ({
               )}
             </div>
           </div>
+
+          {/* 3. Khu vực nguy hiểm: Xóa vĩnh viễn CLB */}
+          <div className="pt-3 border-t ui-divider flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="min-w-0">
+              <div
+                className="text-[14px] font-bold flex items-center gap-1.5"
+                style={{ color: 'var(--color-danger)' }}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Khu vực nguy hiểm</span>
+              </div>
+              <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                Xóa vĩnh viễn CLB, danh sách thành viên, lịch tuần và các phòng LIVE thuộc CLB này.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmClubCodeInput('');
+                setConfirmClubHostPinInput('');
+                setDeleteClubError(null);
+                setShowDeleteClubModal(true);
+              }}
+              className="ui-btn ui-btn-danger-soft px-4 shrink-0 self-start sm:self-auto"
+            >
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span>Xóa CLB</span>
+            </button>
+          </div>
         </div>
       )}
+
+      {/* Modal xác nhận xóa vĩnh viễn phòng LIVE của CLB */}
+      <UiModal
+        isOpen={Boolean(confirmDeleteRoomCode)}
+        onClose={() => {
+          if (!busyActionKey) {
+            setConfirmDeleteRoomCode(null);
+            setDeleteRoomError(null);
+          }
+        }}
+        maxWidthClass="max-w-sm"
+        title={confirmDeleteRoomCode ? `Xóa phòng "${confirmDeleteRoomCode}"?` : 'Xóa phòng'}
+      >
+        <div className="space-y-4">
+          <p className="text-[14px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Phòng trực tuyến{' '}
+            <strong className="font-mono-tabular" style={{ color: 'var(--text-primary)' }}>
+              {confirmDeleteRoomCode}
+            </strong>{' '}
+            sẽ bị xóa vĩnh viễn khỏi máy chủ và gỡ khỏi banner CLB. Dữ liệu thành viên & lịch tuần CLB vẫn giữ nguyên.
+          </p>
+
+          {deleteRoomError && (
+            <div className="ui-banner-danger px-3.5 py-2.5 text-[14px]">{deleteRoomError}</div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={Boolean(busyActionKey)}
+              onClick={() => {
+                setConfirmDeleteRoomCode(null);
+                setDeleteRoomError(null);
+              }}
+              className="ui-btn ui-btn-secondary flex-1"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busyActionKey)}
+              onClick={() => {
+                void handleConfirmDeleteActiveRoom();
+              }}
+              className="ui-btn ui-btn-danger-soft flex-1 font-bold"
+            >
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span>{busyActionKey ? 'Đang xóa...' : 'Xóa phòng'}</span>
+            </button>
+          </div>
+        </div>
+      </UiModal>
+
+      {/* Modal xác nhận xóa vĩnh viễn CLB (yêu cầu nhập đúng Mã CLB + PIN Host) */}
+      <UiModal
+        isOpen={showDeleteClubModal}
+        onClose={() => {
+          if (busyActionKey !== 'DELETE_CLUB') {
+            setShowDeleteClubModal(false);
+            setDeleteClubError(null);
+          }
+        }}
+        maxWidthClass="max-w-md"
+        title={`Xóa vĩnh viễn CLB "${club.name}"`}
+        subtitle="Thao tác này không thể hoàn tác"
+      >
+        <form onSubmit={handleConfirmDeleteClub} className="space-y-4">
+          <div className="ui-banner-danger px-3.5 py-2.5 text-[13px] leading-relaxed">
+            Toàn bộ danh sách thành viên, lịch báo các tuần và các phòng LIVE đang gắn với CLB{' '}
+            <strong className="font-mono-tabular">{club.clubCode}</strong> sẽ bị xóa sạch trên Supabase.
+          </div>
+
+          <div>
+            <label
+              htmlFor="delete-club-confirm-code"
+              className="block text-[14px] font-semibold mb-1.5"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Nhập lại mã CLB (<span className="font-mono-tabular">{club.clubCode}</span>) để xác nhận
+            </label>
+            <input
+              id="delete-club-confirm-code"
+              type="text"
+              value={confirmClubCodeInput}
+              onChange={(e) => {
+                setConfirmClubCodeInput(e.target.value.toUpperCase());
+                setDeleteClubError(null);
+              }}
+              placeholder={club.clubCode}
+              className="ui-input font-mono-tabular font-bold uppercase"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="delete-club-confirm-pin"
+              className="block text-[14px] font-semibold mb-1.5"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Mã PIN Quản trị CLB
+            </label>
+            <input
+              id="delete-club-confirm-pin"
+              type="password"
+              maxLength={32}
+              value={confirmClubHostPinInput}
+              onChange={(e) => {
+                setConfirmClubHostPinInput(e.target.value);
+                setDeleteClubError(null);
+              }}
+              placeholder="Nhập PIN Host CLB..."
+              className="ui-input font-mono-tabular font-bold"
+            />
+          </div>
+
+          {deleteClubError && (
+            <div className="ui-banner-danger px-3.5 py-2.5 text-[14px]">{deleteClubError}</div>
+          )}
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={busyActionKey === 'DELETE_CLUB'}
+              onClick={() => {
+                setShowDeleteClubModal(false);
+                setDeleteClubError(null);
+              }}
+              className="ui-btn ui-btn-secondary flex-1"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={
+                busyActionKey === 'DELETE_CLUB' ||
+                confirmClubCodeInput.trim().toUpperCase() !== club.clubCode ||
+                confirmClubHostPinInput.trim().length < 4
+              }
+              className="ui-btn ui-btn-danger-soft flex-1 font-bold"
+            >
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span>
+                {busyActionKey === 'DELETE_CLUB' ? 'Đang xóa CLB...' : 'Xác nhận xóa CLB'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </UiModal>
 
       {/* Modal sửa thành viên & Ghi chú kín localStorage */}
       <UiModal

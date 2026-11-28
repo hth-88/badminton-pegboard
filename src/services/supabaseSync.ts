@@ -191,6 +191,84 @@ export function serializeForCloud(state: BadmintonSessionState): BadmintonSessio
 }
 
 /**
+ * Kiểm tra phiên đánh hiện tại có hoàn toàn trống (0 người, 0 trận lịch sử, không có trận đang đánh)
+ * để ưu tiên tái sử dụng thay vì tạo thêm mã phòng rác mới.
+ */
+export function isReusableEmptySession(state: BadmintonSessionState): boolean {
+  return (
+    state.players.length === 0 &&
+    state.history.length === 0 &&
+    state.courts.every((c) => c.currentMatch === null)
+  );
+}
+
+/**
+ * Kích hoạt dọn rác ngầm (lazy cleanup) cho phòng trống > 24h & phòng cũ > 14 ngày.
+ * Lỗi (nếu chưa chạy migration 002 hoặc mất mạng) được nuốt an toàn không ảnh hưởng luồng chính.
+ */
+export async function triggerLazyRoomCleanup(): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  try {
+    await supabase.rpc('cleanup_stale_records');
+  } catch {
+    // Bỏ qua lỗi dọn rác ngầm
+  }
+}
+
+/**
+ * Xóa vĩnh viễn phòng trực tuyến trên Supabase qua RPC xác thực mã PIN phòng hoặc PIN Host CLB cha
+ */
+export async function deleteRoomWithPin(
+  roomCode: string,
+  pin: string
+): Promise<{ ok: boolean; error: string | null }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { ok: false, error: 'Chưa cấu hình Supabase URL & Anon Key' };
+  }
+
+  const cleanCode = roomCode.toUpperCase().trim();
+  const cleanPin = pin.trim();
+  if (!cleanCode) {
+    return { ok: false, error: 'Mã phòng sân không hợp lệ.' };
+  }
+  if (!cleanPin) {
+    return { ok: false, error: 'Vui lòng nhập mã PIN để xác nhận xóa phòng.' };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('delete_room_with_pin', {
+      p_room_code: cleanCode,
+      p_pin: cleanPin,
+    });
+
+    if (error) {
+      const msg = [error.message, error.details, error.hint].filter(Boolean).join(' ');
+      if (/\bROOM_NOT_FOUND\b/.test(msg)) {
+        return { ok: false, error: 'Không tìm thấy phòng trực tuyến cần xóa.' };
+      }
+      if (/\bINVALID_ROOM_PIN\b/.test(msg)) {
+        return { ok: false, error: 'Mã PIN phòng hoặc PIN Host CLB không chính xác.' };
+      }
+      if (/\bINVALID_ROOM_CODE\b/.test(msg)) {
+        return { ok: false, error: 'Mã phòng sân không hợp lệ.' };
+      }
+      return { ok: false, error: error.message || 'Không thể xóa phòng trên Supabase.' };
+    }
+
+    if (!data) {
+      return { ok: false, error: 'Không thể xóa phòng trên Supabase.' };
+    }
+
+    await deleteRoomReceipts(cleanCode).catch(() => {});
+    return { ok: true, error: null };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Lỗi khi xóa phòng trên Supabase.' };
+  }
+}
+
+/**
  * Tải thông tin phòng từ Supabase
  */
 export async function fetchRoom(

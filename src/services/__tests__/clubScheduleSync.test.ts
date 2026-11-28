@@ -8,6 +8,7 @@ import {
 import {
   createClub,
   deleteClubMemberByHost,
+  deleteClubWithPin,
   fetchClub,
   fetchClubMembers,
   fetchClubScheduleBundle,
@@ -50,7 +51,11 @@ describe('Phase 2 — Club Schedule Supabase Sync Service (src/services/clubSche
     });
   });
 
-  it('2. parseClubRpcError ánh xạ chính xác toàn bộ 22 mã lỗi SQL và không nhầm tiền tố INVALID_HOST_PIN vs INVALID_HOST_PIN_FORMAT', () => {
+  it('2. parseClubRpcError ánh xạ chính xác toàn bộ 25 mã lỗi SQL (gồm Stage C) và không nhầm tiền tố INVALID_HOST_PIN vs INVALID_HOST_PIN_FORMAT', () => {
+    expect(CLUB_RPC_ERROR_CODES).toContain('MAX_ACTIVE_ROOMS_REACHED');
+    expect(CLUB_RPC_ERROR_CODES).toContain('ROOM_NOT_FOUND');
+    expect(CLUB_RPC_ERROR_CODES).toContain('INVALID_ROOM_PIN');
+
     for (const code of CLUB_RPC_ERROR_CODES) {
       const parsed = parseClubRpcError({ message: `PostgREST error: ${code}` });
       expect(parsed.code).toBe(code);
@@ -201,6 +206,11 @@ describe('Phase 2 — Club Schedule Supabase Sync Service (src/services/clubSche
           };
         case 'remove_club_active_room':
           return { data: [], error: null };
+        case 'delete_club_with_pin':
+          return {
+            data: { clubCode: args.p_club_code, deletedRoomCodes: ['SAN-01'] },
+            error: null,
+          };
         case 'register_club_member':
         case 'update_club_member_by_host':
           return {
@@ -250,6 +260,10 @@ describe('Phase 2 — Club Schedule Supabase Sync Service (src/services/clubSche
     expect((await setClubWeekLock({ clubCode: 'clb-88', hostPin: '1234', weekKey: '2026-W48', locked: true })).data).toEqual(['2026-W48']);
     expect((await upsertClubActiveRoom({ clubCode: 'clb-88', hostPin: '1234', room: { roomCode: 'san-01', label: 'Ca 1 T3' } })).data).toHaveLength(1);
     expect((await removeClubActiveRoom({ clubCode: 'clb-88', hostPin: '1234', roomCode: 'san-01' })).data).toEqual([]);
+    expect((await deleteClubWithPin({ clubCode: 'clb-88', hostPin: '1234' })).data).toEqual({
+      clubCode: 'CLB-88',
+      deletedRoomCodes: ['SAN-01'],
+    });
     expect((await registerClubMember({ clubCode: 'clb-88', name: 'Hùng', gender: 'M', rank: 'tb', memberPin: '9999' })).data?.hasPin).toBe(true);
     expect((await updateClubMemberByHost({ clubCode: 'clb-88', hostPin: '1234', memberId: 'uuid-1', rank: 'tb+' })).data?.rankScore).toBe(11.5);
     expect((await deleteClubMemberByHost({ clubCode: 'clb-88', hostPin: '1234', memberId: 'uuid-1', hardDelete: false })).data).toBe(true);
@@ -274,6 +288,7 @@ describe('Phase 2 — Club Schedule Supabase Sync Service (src/services/clubSche
       'set_club_week_lock',
       'upsert_club_active_room',
       'remove_club_active_room',
+      'delete_club_with_pin',
       'register_club_member',
       'update_club_member_by_host',
       'delete_club_member_by_host',

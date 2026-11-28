@@ -61,6 +61,9 @@ export const DEFAULT_CLUB_SETTINGS: ClubSettings = {
   timezone: 'Asia/Ho_Chi_Minh',
 };
 
+/** Giới hạn chống spam: tối đa 3 phòng LIVE hoạt động cùng lúc trên mỗi CLB */
+export const MAX_ACTIVE_ROOMS_PER_CLUB = 3 as const;
+
 export interface ClubActiveRoom {
   roomCode: string;
   label: string;
@@ -241,22 +244,6 @@ export interface TwoShiftSuggestion {
   score: number;
 }
 
-export type WeeklySessionSuggestionStatus = 'OK' | 'INSUFFICIENT_PLAYERS';
-
-export interface WeeklySessionsSuggestionResult {
-  status: WeeklySessionSuggestionStatus;
-  sessionCount: 2 | 3;
-  minPlayers: number;
-  /** Danh sách 2 hoặc 3 buổi khác ngày nhau (theo thứ tự T2 -> CN); rỗng nếu thiếu người */
-  sessions: HeatmapSlot[];
-  /** Danh sách thành viên khác nhau được đi đánh ít nhất 1 buổi (union) */
-  uniqueMemberIds: string[];
-  /** Số thành viên khác nhau được đi đánh (|union|) */
-  unionCount: number;
-  /** Tổng lượt tham gia cộng dồn của các buổi (sum) */
-  totalParticipations: number;
-}
-
 // =============================================================================
 // 6. Permission Matrix & Server RPC Error Codes
 // =============================================================================
@@ -364,6 +351,9 @@ export const CLUB_RPC_ERROR_CODES = [
   'INVALID_WEEK_KEY',
   'INVALID_ROOM_PAYLOAD',
   'INVALID_ROOM_CODE',
+  'MAX_ACTIVE_ROOMS_REACHED',
+  'ROOM_NOT_FOUND',
+  'INVALID_ROOM_PIN',
   'SELF_REGISTER_DISABLED',
   'INVALID_MEMBER_NAME',
   'INVALID_GENDER',

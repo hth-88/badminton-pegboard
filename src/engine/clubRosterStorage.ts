@@ -118,6 +118,26 @@ export function setActiveClubCode(clubCode: string | null): void {
   }
 }
 
+/**
+ * Dọn sạch toàn bộ cache Sổ CLB, ghi chú kín & trạng thái migrate của 1 mã CLB đã bị xóa
+ * (TUYỆT ĐỐI không chạm Sổ CLB local `badminton_club_roster:local`)
+ */
+export function purgeClubLocalCache(clubCode: string): void {
+  if (typeof localStorage === 'undefined') return;
+  const clean = normalizeClubCode(clubCode);
+  if (!clean) return;
+  try {
+    localStorage.removeItem(getClubCloudRosterStorageKey(clean));
+    localStorage.removeItem(getClubPrivateMetaStorageKey(clean));
+    localStorage.removeItem(getClubMigrationStateStorageKey(clean));
+    if (getActiveClubCode() === clean) {
+      localStorage.removeItem(STORAGE_KEY_ACTIVE_CLUB_CODE);
+    }
+  } catch {
+    // Bỏ qua lỗi storage
+  }
+}
+
 function resolveTargetClubCode(explicitClubCode?: string): string | null {
   if (explicitClubCode !== undefined) {
     const clean = normalizeClubCode(explicitClubCode);

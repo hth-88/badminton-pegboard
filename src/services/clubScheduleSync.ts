@@ -42,6 +42,10 @@ export const CLUB_RPC_ERROR_MESSAGES_VI: Record<ClubRpcErrorCode, string> = {
   INVALID_WEEK_KEY: 'Mã tuần lịch không hợp lệ.',
   INVALID_ROOM_PAYLOAD: 'Thông tin phòng gắn với CLB không hợp lệ.',
   INVALID_ROOM_CODE: 'Mã phòng sân không hợp lệ.',
+  MAX_ACTIVE_ROOMS_REACHED:
+    'Mỗi CLB chỉ được mở tối đa 3 phòng LIVE cùng lúc. Vui lòng xóa hoặc gỡ bớt phòng cũ trước khi tạo thêm.',
+  ROOM_NOT_FOUND: 'Không tìm thấy phòng trực tuyến cần xóa.',
+  INVALID_ROOM_PIN: 'Mã PIN phòng hoặc PIN Host CLB không chính xác.',
   SELF_REGISTER_DISABLED: 'Host đã tắt tính năng thành viên tự đăng ký tên mới.',
   INVALID_MEMBER_NAME: 'Tên thành viên phải từ 1 đến 60 ký tự.',
   INVALID_GENDER: 'Giới tính không hợp lệ (chỉ chấp nhận Nam/Nữ).',
@@ -687,6 +691,65 @@ export async function removeClubActiveRoom(params: {
     if (error) return makeErrorResult(error);
     return {
       data: normalizeActiveRooms(data),
+      error: null,
+      errorCode: null,
+    };
+  } catch (err) {
+    return makeErrorResult(err);
+  }
+}
+
+/**
+ * RPC Stage C: `delete_club_with_pin` — Xác thực Host PIN và xóa vĩnh viễn CLB
+ * (cascade xóa member_schedules, club_members, các phòng thuộc CLB và dòng clubs)
+ */
+export async function deleteClubWithPin(params: {
+  clubCode: string;
+  hostPin: string;
+}): Promise<ClubSyncResult<{ clubCode: string; deletedRoomCodes: string[] }>> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return makeMissingConfigResult();
+
+  const cleanCode = normalizeClubCode(params.clubCode);
+  const cleanPin = params.hostPin.trim();
+  if (!cleanCode) {
+    return {
+      data: null,
+      error: CLUB_RPC_ERROR_MESSAGES_VI.INVALID_CLUB_CODE,
+      errorCode: 'INVALID_CLUB_CODE',
+    };
+  }
+  if (!cleanPin) {
+    return {
+      data: null,
+      error: CLUB_RPC_ERROR_MESSAGES_VI.INVALID_HOST_PIN,
+      errorCode: 'INVALID_HOST_PIN',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('delete_club_with_pin', {
+      p_club_code: cleanCode,
+      p_host_pin: cleanPin,
+    });
+
+    if (error) return makeErrorResult(error);
+
+    const rec =
+      data && typeof data === 'object' && !Array.isArray(data)
+        ? (data as Record<string, unknown>)
+        : {};
+    const rawCodes = Array.isArray(rec.deletedRoomCodes) ? rec.deletedRoomCodes : [];
+    const deletedRoomCodes = rawCodes
+      .filter((item): item is string => typeof item === 'string')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+
+    return {
+      data: {
+        clubCode: normalizeClubCode(String(rec.clubCode ?? cleanCode)) || cleanCode,
+        deletedRoomCodes,
+      },
       error: null,
       errorCode: null,
     };

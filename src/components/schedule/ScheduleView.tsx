@@ -64,6 +64,7 @@ export interface ScheduleViewProps {
   onCreateClubRoomWithPlayers: (
     payload: CreateClubRoomBookingPayload
   ) => Promise<{ ok: boolean; error?: string }>;
+  onRoomDeleted?: (deletedRoomCode: string) => void;
   onShowToast?: (message: string) => void;
 }
 
@@ -80,6 +81,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onPushPlayersToQueue,
   onResetAndPushPlayersToQueue,
   onCreateClubRoomWithPlayers,
+  onRoomDeleted,
   onShowToast,
 }) => {
   const {
@@ -129,23 +131,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   } | null>(null);
 
   const [currentIsoWeek] = useState(() => getIsoWeekKeyFromDate(new Date()));
+  const nextIsoWeek = useMemo(
+    () => shiftIsoWeekKey(currentIsoWeek, 1) ?? currentIsoWeek,
+    [currentIsoWeek]
+  );
   const [lastIsoWeekRefState, setLastIsoWeekRefState] = useState<`${number}-W${string}`>(() =>
-    weekKey !== 'FIXED' ? weekKey : currentIsoWeek
+    weekKey !== 'FIXED' ? weekKey : nextIsoWeek
   );
   if (weekKey !== 'FIXED' && weekKey !== lastIsoWeekRefState) {
     setLastIsoWeekRefState(weekKey);
   }
 
-  const weekDisplay = useMemo(() => formatWeekKeyDisplay(weekKey), [weekKey]);
+  const weekDisplay = useMemo(
+    () => formatWeekKeyDisplay(weekKey, currentIsoWeek),
+    [weekKey, currentIsoWeek]
+  );
 
-  // Lịch cứng không còn là "tuần" riêng để điều hướng: ngữ cảnh cũ lưu 'FIXED' → đưa về tuần hiện tại
+  // Lịch cứng không còn là "tuần" riêng để điều hướng: ngữ cảnh cũ lưu 'FIXED' → đưa về Tuần sau
   useEffect(() => {
     if (club && weekKey === 'FIXED') {
-      void selectWeek(currentIsoWeek);
+      void selectWeek(nextIsoWeek);
     }
-  }, [club, weekKey, currentIsoWeek, selectWeek]);
+  }, [club, weekKey, nextIsoWeek, selectWeek]);
   const isWeekLocked = Boolean(club?.lockedWeeks?.includes(weekKey));
   const liveRooms = club?.activeRooms ?? [];
+  const quickJumpTargetWeek = weekKey === nextIsoWeek ? currentIsoWeek : nextIsoWeek;
+  const quickJumpLabel = weekKey === nextIsoWeek ? 'Tuần này' : 'Tuần sau';
 
   const roleLabel =
     uiPermissions.clubRole === 'CLUB_HOST' ? 'Quản trị CLB' : 'Khách xem lịch';
@@ -339,7 +350,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             {isWeekLocked && (
               <StatusPill tone="warning">
                 <Lock className="w-3 h-3" />
-                <span>Đã khóa tuần</span>
+                <span>Đã khóa lịch</span>
               </StatusPill>
             )}
           </div>
@@ -595,7 +606,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                 <div className="ui-tile px-3.5 py-1.5 min-h-[44px] flex flex-col justify-center">
                   <span
-                    className="text-[14px] font-bold font-mono-tabular leading-tight"
+                    className="text-[14px] font-bold tabular-nums leading-tight"
                     style={{ color: 'var(--text-primary)' }}
                   >
                     {weekDisplay.title}
@@ -619,17 +630,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <ChevronRight className="w-5 h-5" />
                 </button>
 
-                {weekKey !== currentIsoWeek && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void selectWeek(currentIsoWeek);
-                    }}
-                    className="ui-btn ui-btn-secondary px-3 text-[14px]"
-                  >
-                    Tuần này
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void selectWeek(quickJumpTargetWeek);
+                  }}
+                  className="ui-btn ui-btn-secondary px-3 text-[14px]"
+                >
+                  {quickJumpLabel}
+                </button>
               </div>
             </div>
 
@@ -759,7 +768,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           ) : (
             <ScheduleHeatmap
               schedule={schedule}
-              uiPermissions={uiPermissions}
               onSelectHeatmapSlot={(slot, preselectedMemberIds, shiftLabel) =>
                 setSelectedBookingState({ slot, preselectedMemberIds, shiftLabel })
               }
@@ -771,6 +779,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             schedule={schedule}
             uiPermissions={uiPermissions}
             maleBonus={maleBonus}
+            currentRoomCode={roomCode}
+            onRoomDeleted={onRoomDeleted}
             onShowToast={onShowToast}
           />
 

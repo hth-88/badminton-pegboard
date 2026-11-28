@@ -9,6 +9,7 @@ import type { CloudSettlementData } from './engine/settlement';
 import { normalizeClubCode } from './services/clubScheduleSync';
 import { getCachedCloudClubMembers } from './engine/clubRosterStorage';
 import {
+  MAX_ACTIVE_ROOMS_PER_CLUB,
   resolveClubUrlInitialTab,
   resolveUiPermissions,
 } from './types/schedule';
@@ -36,6 +37,10 @@ import { ArrowRight, Eye, KeyRound, Lock, Radio } from 'lucide-react';
 import {
   deleteReceiptFiles,
   deleteRoomReceipts,
+  deleteRoomWithPin,
+  fetchRoom,
+  isReusableEmptySession,
+  triggerLazyRoomCleanup,
 } from './services/supabaseSync';
 import {
   getLastLoadStatus,
@@ -396,7 +401,7 @@ export function App() {
       payload: CreateClubRoomBookingPayload
     ): Promise<{ ok: boolean; error?: string }> => {
       const now = Date.now();
-      const cleanCode = payload.newRoomCode.trim().toUpperCase();
+      const requestedCode = payload.newRoomCode.trim().toUpperCase();
       const freshSession = buildFreshSessionWithPlayers(
         payload.selectedMembers,
         settings,
@@ -405,9 +410,55 @@ export function App() {
       );
       const freshSettlement = buildFreshSettlementForNewRoom(settlementData, now);
 
+      // Ưu tiên tái sử dụng phòng trống (0 người, 0 trận) thuộc cùng ngữ cảnh để tránh sinh mã phòng rác
+      let targetRoomCode = requestedCode;
+      let targetRoomPin = payload.newRoomPin;
+      let reusedExistingEmptyRoom = false;
+
+      if (roomCode && role === 'CO_HOST' && isReusableEmptySession(state)) {
+        targetRoomCode = roomCode;
+        targetRoomPin = pinCode || payload.newRoomPin;
+        reusedExistingEmptyRoom = true;
+      } else {
+        const sameContextPinned = (clubSchedule.club?.activeRooms ?? []).find(
+          (r) =>
+            r.roomCode.toUpperCase() === requestedCode ||
+            (r.weekKey === payload.weekKey &&
+              r.dayOfWeek === payload.dayOfWeek &&
+              r.startHour === payload.startHour)
+        );
+        if (sameContextPinned) {
+          const existingRes = await fetchRoom(sameContextPinned.roomCode);
+          if (
+            !existingRes.error &&
+            existingRes.data &&
+            isReusableEmptySession(existingRes.data.session_data)
+          ) {
+            targetRoomCode = sameContextPinned.roomCode.toUpperCase();
+            targetRoomPin = existingRes.data.pin_code || payload.newRoomPin;
+            reusedExistingEmptyRoom = true;
+          }
+        }
+      }
+
+      const otherPinnedCount = (clubSchedule.club?.activeRooms ?? []).filter(
+        (r) => r.roomCode.toUpperCase() !== targetRoomCode
+      ).length;
+      if (otherPinnedCount >= MAX_ACTIVE_ROOMS_PER_CLUB) {
+        return {
+          ok: false,
+          error:
+            'Mỗi CLB chỉ được mở tối đa 3 phòng LIVE cùng lúc. Vui lòng xóa hoặc gỡ bớt phòng cũ trước khi tạo thêm.',
+        };
+      }
+
+      if (!reusedExistingEmptyRoom) {
+        void triggerLazyRoomCleanup();
+      }
+
       const roomRes = await createRoom(
-        cleanCode,
-        payload.newRoomPin,
+        targetRoomCode,
+        targetRoomPin,
         freshSession,
         freshSettlement
       );
@@ -419,7 +470,7 @@ export function App() {
       resetPaymentsForNewSession();
 
       const attachRes = await clubSchedule.attachActiveRoomAsHost({
-        roomCode: cleanCode,
+        roomCode: targetRoomCode,
         label: payload.roomLabel,
         weekKey: payload.weekKey,
         dayOfWeek: payload.dayOfWeek,
@@ -430,16 +481,24 @@ export function App() {
       handleSelectTab('queue');
       if (attachRes.error) {
         setWarningToastMessage(
-          `Đã tạo phòng "${cleanCode}", nhưng chưa ghim được lên banner CLB: ${attachRes.error}`
+          `Đã mở phòng "${targetRoomCode}", nhưng chưa ghim được lên banner CLB: ${attachRes.error}`
+        );
+      } else if (reusedExistingEmptyRoom) {
+        setInfoToastMessage(
+          `Đã tái sử dụng phòng trống "${targetRoomCode}" gắn với CLB và nạp ${payload.selectedMembers.length} người vào Hàng chờ!`
         );
       } else {
         setInfoToastMessage(
-          `Đã tạo phòng LIVE "${cleanCode}" gắn với CLB và nạp ${payload.selectedMembers.length} người vào Hàng chờ!`
+          `Đã tạo phòng LIVE "${targetRoomCode}" gắn với CLB và nạp ${payload.selectedMembers.length} người vào Hàng chờ!`
         );
       }
       return { ok: true };
     },
     [
+      roomCode,
+      pinCode,
+      role,
+      state,
       settings,
       courts,
       settlementData,
@@ -449,6 +508,60 @@ export function App() {
       clubSchedule,
       handleSelectTab,
     ]
+  );
+
+  const handleRoomDeletedCleanup = useCallback(
+    (deletedRoomCode: string) => {
+      if (roomCode && roomCode.toUpperCase() === deletedRoomCode.trim().toUpperCase()) {
+        leaveRoom();
+      }
+    },
+    [roomCode, leaveRoom]
+  );
+
+  const handleDeleteRoomFromModal = useCallback(
+    async (
+      targetRoomCode: string,
+      explicitPin?: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const cleanTarget = targetRoomCode.trim().toUpperCase();
+      if (!cleanTarget) {
+        return { ok: false, error: 'Mã phòng sân không hợp lệ.' };
+      }
+
+      const attachedToCurrentClub = Boolean(
+        clubSchedule.club?.activeRooms?.some(
+          (r) => r.roomCode.toUpperCase() === cleanTarget
+        )
+      );
+
+      let res: { ok: boolean; error: string | null };
+      if (
+        clubSchedule.role === 'CLUB_HOST' &&
+        attachedToCurrentClub &&
+        !explicitPin?.trim()
+      ) {
+        res = await clubSchedule.deleteActiveRoomAsHost(cleanTarget, pinCode);
+      } else {
+        const pinToUse = (explicitPin?.trim() || pinCode || '').trim();
+        res = await deleteRoomWithPin(cleanTarget, pinToUse);
+        if (res.ok && attachedToCurrentClub) {
+          void clubSchedule.refreshSchedule();
+        }
+      }
+
+      if (!res.ok) {
+        return { ok: false, error: res.error ?? 'Không thể xóa phòng trực tuyến.' };
+      }
+
+      if (roomCode && roomCode.toUpperCase() === cleanTarget) {
+        leaveRoom();
+      }
+      setShowCloudModal(false);
+      setInfoToastMessage(`Đã xóa vĩnh viễn phòng "${cleanTarget}".`);
+      return { ok: true };
+    },
+    [clubSchedule, pinCode, roomCode, leaveRoom]
   );
 
   const clubRosterSyncKey = useMemo(
@@ -852,6 +965,7 @@ export function App() {
                 })
               }
               onCreateClubRoomWithPlayers={handleCreateClubRoomWithPlayers}
+              onRoomDeleted={handleRoomDeletedCleanup}
               onShowToast={handleCloudToast}
             />
           )}
@@ -1226,9 +1340,24 @@ export function App() {
         syncStatus={syncStatus}
         errorMessage={cloudError}
         currentState={state}
-        onCreateRoom={(code, pin, stateToSync) =>
-          createRoom(code, pin, stateToSync, settlementData)
-        }
+        onCreateRoom={async (code, pin, stateToSync) => {
+          if (
+            roomCode &&
+            role === 'CO_HOST' &&
+            isReusableEmptySession(state) &&
+            isReusableEmptySession(stateToSync)
+          ) {
+            if (pin.trim() && pin.trim() !== pinCode) {
+              await updateRoomPin(pin.trim());
+            }
+            setInfoToastMessage(
+              `Đang ở sẵn phòng trống "${roomCode}", đã giữ nguyên để tránh tạo mã phòng rác.`
+            );
+            return { ok: true };
+          }
+          void triggerLazyRoomCleanup();
+          return createRoom(code, pin, stateToSync, settlementData);
+        }}
         onJoinRoom={joinRoom}
         onLeaveRoom={() => {
           leaveRoom();
@@ -1237,6 +1366,10 @@ export function App() {
         onUpdateRoomPin={updateRoomPin}
         clubRole={clubSchedule.role}
         onSwitchToViewMode={handleSwitchToViewMode}
+        canDeleteWithClubHostPin={
+          clubSchedule.role === 'CLUB_HOST' && isRoomAttachedToClub
+        }
+        onDeleteRoom={handleDeleteRoomFromModal}
       />
 
       {/* 6. POST-MATCH QUICK REVIEW & BET MODAL (ẩn với VIEWER) */}

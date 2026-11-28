@@ -5,9 +5,12 @@ import {
   createInitialSessionState,
 } from '../../engine/sessionReducer';
 import {
+  formatBusyWindowRanges,
   getIsoWeekDateRange,
   makeSlotKey,
   normalizeBusySlots,
+  parseSlotKey,
+  shiftIsoWeekKey,
 } from '../../engine/scheduleEngine';
 import {
   SESSION_KEY_CLUB_PINS,
@@ -27,6 +30,7 @@ import {
   type ClubMember,
   type DayOfWeek,
   type HeatmapSlot,
+  type MemberScheduleEntry,
   type ScheduleHour,
   type ScheduleSlotKey,
   type WeekKey,
@@ -34,12 +38,12 @@ import {
 
 export type HeatmapIntensityTier = 0 | 1 | 2 | 3 | 4;
 
-export type PartialMemberAvailabilityTag = 'LATE_ARRIVAL' | 'EARLY_LEAVE' | 'MID_BREAK';
-
 export interface PartialBusyMemberItem {
   member: ClubMember;
-  tag: PartialMemberAvailabilityTag;
-  tagLabelVi: string;
+  /** Khoảng giờ bận đã gộp liền kề (vd `"17–18h"`, `"17–19h"`) */
+  busyRangesText: string;
+  /** Nhãn hiển thị màu đỏ cạnh tên (vd `"Bận 17–18h"`) */
+  busyLabelVi: string;
 }
 
 export type FinalizeBookingMode = 'DIRECT_PUSH' | 'MERGE_MISSING' | 'RESET_AND_PUSH' | 'CREATE_CLUB_ROOM';
@@ -170,9 +174,14 @@ function formatDayMonthVi(isoDate: string | undefined): string {
 }
 
 /**
- * Định dạng hiển thị mã tuần và khoảng ngày T2–CN ngắn gọn cho giao diện mobile
+ * Định dạng hiển thị mã tuần và khoảng ngày T2–CN ngắn gọn cho giao diện mobile.
+ * Khi truyền `currentIsoWeek`, tự động hiển thị nhãn thân thiện `Tuần sau` / `Tuần này`,
+ * còn các tuần khác hiển thị mã gọn `Wxx`.
  */
-export function formatWeekKeyDisplay(weekKey: WeekKey): {
+export function formatWeekKeyDisplay(
+  weekKey: WeekKey,
+  currentIsoWeek?: string
+): {
   title: string;
   dateSublabel: string | null;
   dayDateLabels: Partial<Record<DayOfWeek, string>>;
@@ -199,9 +208,22 @@ export function formatWeekKeyDisplay(weekKey: WeekKey): {
     dayDateLabels[Number(dayKey) as DayOfWeek] = formatDayMonthVi(iso);
   }
 
+  let title: string = weekKey;
+  if (currentIsoWeek) {
+    const nextIsoWeek = shiftIsoWeekKey(currentIsoWeek, 1);
+    if (nextIsoWeek && weekKey === nextIsoWeek) {
+      title = 'Tuần sau';
+    } else if (weekKey === currentIsoWeek) {
+      title = 'Tuần này';
+    } else {
+      const weekCodeMatch = /^\d{4}-(W\d{2})$/.exec(weekKey);
+      title = weekCodeMatch ? weekCodeMatch[1] : weekKey;
+    }
+  }
+
   return {
-    title: weekKey,
-    dateSublabel: `${formatDayMonthVi(range.mondayIso)} – ${formatDayMonthVi(range.sundayIso)}`,
+    title,
+    dateSublabel: `${formatDayMonthVi(range.mondayIso)} - ${formatDayMonthVi(range.sundayIso)}`,
     dayDateLabels,
   };
 }
@@ -269,19 +291,20 @@ export function hasCachedMemberSessionPin(
 /**
  * Phân nhóm danh sách thành viên cho Bottom Sheet Chốt kèo từ 1 HeatmapSlot:
  * - `fullFreeMembers`: rảnh trọn buổi
- * - `partialBusyItems`: bận 1 phần kèm nhãn `Vào muộn` / `Về sớm` / `Bận giữa buổi`
- * - `defaultCheckedIds`: mặc định tick sẵn toàn bộ `fullFreeMembers` (hoặc theo `preselectedIds` nếu mở từ Gợi ý chia 2 ca)
+ * - `partialBusyItems`: rảnh một phần (+n) kèm khoảng giờ bận chính xác đã gộp liền kề (vd `Bận 17–18h`)
+ * - `defaultCheckedIds`: mặc định tick sẵn toàn bộ `fullFreeMembers`
  */
 export function buildBookingSheetGroups(params: {
   slot: HeatmapSlot;
   members: readonly ClubMember[];
+  entriesByMemberId?: Record<string, Pick<MemberScheduleEntry, 'busySlots'>>;
   preselectedMemberIds?: readonly string[];
 }): {
   fullFreeMembers: ClubMember[];
   partialBusyItems: PartialBusyMemberItem[];
   defaultCheckedIds: string[];
 } {
-  const { slot, members, preselectedMemberIds } = params;
+  const { slot, members, entriesByMemberId, preselectedMemberIds } = params;
   const memberById = new Map<string, ClubMember>();
   for (const m of members) {
     if (m.isActive) {
@@ -296,17 +319,38 @@ export function buildBookingSheetGroups(params: {
   const lateSet = new Set(slot.lateArrivalMemberIds);
   const earlySet = new Set(slot.earlyLeaveMemberIds);
 
+  const inferFallbackBusyRange = (memberId: string): string => {
+    const firstParsed = slot.coveredSlotKeys[0] ? parseSlotKey(slot.coveredSlotKeys[0]) : null;
+    const lastKey = slot.coveredSlotKeys[slot.coveredSlotKeys.length - 1];
+    const lastParsed = lastKey ? parseSlotKey(lastKey) : null;
+    if (lateSet.has(memberId) && firstParsed) {
+      return `${firstParsed.hour}–${firstParsed.hour + 1}h`;
+    }
+    if (earlySet.has(memberId) && lastParsed) {
+      return `${lastParsed.hour}–${lastParsed.hour + 1}h`;
+    }
+    if (slot.coveredSlotKeys.length >= 3) {
+      const midParsed = parseSlotKey(slot.coveredSlotKeys[1]);
+      if (midParsed) {
+        return `${midParsed.hour}–${midParsed.hour + 1}h`;
+      }
+    }
+    return firstParsed ? `${firstParsed.hour}–${firstParsed.hour + 1}h` : '';
+  };
+
   const partialBusyItems: PartialBusyMemberItem[] = [];
   for (const id of slot.partialBusyMemberIds) {
     const member = memberById.get(id);
     if (!member) continue;
-    if (lateSet.has(id)) {
-      partialBusyItems.push({ member, tag: 'LATE_ARRIVAL', tagLabelVi: 'Vào muộn' });
-    } else if (earlySet.has(id)) {
-      partialBusyItems.push({ member, tag: 'EARLY_LEAVE', tagLabelVi: 'Về sớm' });
-    } else {
-      partialBusyItems.push({ member, tag: 'MID_BREAK', tagLabelVi: 'Bận giữa buổi' });
-    }
+    const exactRanges = entriesByMemberId
+      ? formatBusyWindowRanges(slot.coveredSlotKeys, entriesByMemberId[id]?.busySlots)
+      : '';
+    const busyRangesText = exactRanges || inferFallbackBusyRange(id);
+    partialBusyItems.push({
+      member,
+      busyRangesText,
+      busyLabelVi: busyRangesText ? `Bận ${busyRangesText}` : 'Bận một phần',
+    });
   }
 
   const validCandidateSet = new Set<string>([

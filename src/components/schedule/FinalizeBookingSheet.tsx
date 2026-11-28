@@ -12,15 +12,16 @@ import { formatWindowLabel } from '../../engine/scheduleEngine';
 import { formatSkillScore, getEffectiveSkill } from '../../engine/skillConfig';
 import type { useClubSchedule } from '../../hooks/useClubSchedule';
 import type { Player } from '../../types/badminton';
-import type {
-  ClubMember,
-  DayOfWeek,
-  HeatmapSlot,
-  ResolvedUiPermissions,
-  ScheduleHour,
-  SessionDurationHours,
-  SessionRoomRole,
-  WeekKey,
+import {
+  MAX_ACTIVE_ROOMS_PER_CLUB,
+  type ClubMember,
+  type DayOfWeek,
+  type HeatmapSlot,
+  type ResolvedUiPermissions,
+  type ScheduleHour,
+  type SessionDurationHours,
+  type SessionRoomRole,
+  type WeekKey,
 } from '../../types/schedule';
 import { vibrateSuccess, vibrateWarning } from '../../utils/vibrate';
 import {
@@ -94,6 +95,7 @@ export const FinalizeBookingSheet: React.FC<FinalizeBookingSheetProps> = ({
   onCreateClubRoomWithPlayers,
 }) => {
   const {
+    club,
     clubCode,
     weekKey,
     activeMembers,
@@ -102,6 +104,7 @@ export const FinalizeBookingSheet: React.FC<FinalizeBookingSheetProps> = ({
 
   const canFinalize = uiPermissions.canFinalizeBookingAndRooms;
   const isSessionEmpty = sessionPlayers.length === 0;
+  const activeClubRoomsCount = club?.activeRooms.length ?? 0;
 
   const groups = useMemo(() => {
     if (!slot) {
@@ -114,9 +117,10 @@ export const FinalizeBookingSheet: React.FC<FinalizeBookingSheetProps> = ({
     return buildBookingSheetGroups({
       slot,
       members: activeMembers,
+      entriesByMemberId: weekEntriesByMemberId,
       preselectedMemberIds,
     });
-  }, [slot, activeMembers, preselectedMemberIds]);
+  }, [slot, activeMembers, weekEntriesByMemberId, preselectedMemberIds]);
 
   const slotKeySig = slot
     ? `${clubCode ?? ''}|${weekKey}|${slot.dayOfWeek}-${slot.startHour}-${slot.durationHours}|${
@@ -515,29 +519,29 @@ export const FinalizeBookingSheet: React.FC<FinalizeBookingSheetProps> = ({
           )}
         </div>
 
-        {/* 2. Nhóm Bận 1 kíp / vào muộn - về sớm */}
+        {/* 2. Nhóm Rảnh một phần (+n) kèm khoảng giờ bận màu đỏ */}
         <div className="space-y-2.5">
           <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--color-warning)' }} />
+            <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--color-danger)' }} />
             <h4
-              className="text-[15px] font-bold"
+              className="text-[15px] font-bold tabular-nums"
               style={{ color: 'var(--text-primary)' }}
             >
-              Bận 1 kíp / vào muộn - về sớm ({groups.partialBusyItems.length})
+              Rảnh một phần (+{groups.partialBusyItems.length})
             </h4>
           </div>
 
           {groups.partialBusyItems.length === 0 ? (
             <div className="ui-tile px-3.5 py-3 text-[14px]" style={{ color: 'var(--text-secondary)' }}>
-              Không có ai bận một phần trong khung giờ này.
+              Không có ai rảnh một phần trong khung giờ này.
             </div>
           ) : (
             <div className="space-y-1.5">
               {groups.partialBusyItems.map((item) =>
                 renderMemberRow(
                   item.member,
-                  <StatusPill tone="warning" className="h-[22px] px-2">
-                    {item.tagLabelVi}
+                  <StatusPill tone="danger" className="h-[22px] px-2">
+                    <span className="tabular-nums font-bold">{item.busyLabelVi}</span>
                   </StatusPill>
                 )
               )}
@@ -734,7 +738,11 @@ export const FinalizeBookingSheet: React.FC<FinalizeBookingSheetProps> = ({
                     className="text-[12px]"
                     style={{ color: 'var(--text-secondary)' }}
                   >
-                    Mở mã phòng trực tuyến mới và ghim banner LIVE cho cả CLB vào xem 1 chạm
+                    {activeClubRoomsCount >= MAX_ACTIVE_ROOMS_PER_CLUB
+                      ? `CLB đã mở đủ ${activeClubRoomsCount}/${MAX_ACTIVE_ROOMS_PER_CLUB} phòng LIVE — cần xóa bớt phòng cũ nếu tạo mã mới`
+                      : roomCode && roomRole === 'CO_HOST' && isSessionEmpty
+                      ? `Đang ở sẵn phòng trống ${roomCode} — hệ thống sẽ ưu tiên tái sử dụng tránh sinh phòng rác`
+                      : `Mở mã phòng trực tuyến mới và ghim banner LIVE (tối đa ${MAX_ACTIVE_ROOMS_PER_CLUB} phòng/CLB)`}
                   </div>
                 </div>
               </button>

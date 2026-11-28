@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Lock,
   Eye,
+  Trash2,
 } from 'lucide-react';
 import type { BadmintonSessionState } from '../types/badminton';
 import {
@@ -47,6 +48,13 @@ interface CloudRoomModalProps {
   clubRole?: ClubRole;
   /** Host hạ phiên xuống VIEWER, không rời phòng/CLB */
   onSwitchToViewMode?: () => void;
+  /** Đang có sẵn quyền Host CLB trên phòng gắn với CLB hiện tại */
+  canDeleteWithClubHostPin?: boolean;
+  /** Xóa vĩnh viễn phòng trực tuyến trên Supabase (xác thực PIN) */
+  onDeleteRoom?: (
+    targetRoomCode: string,
+    explicitPin?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const CloudRoomModal: React.FC<CloudRoomModalProps> = ({
@@ -65,6 +73,8 @@ export const CloudRoomModal: React.FC<CloudRoomModalProps> = ({
   onUpdateRoomPin,
   clubRole = 'GUEST',
   onSwitchToViewMode,
+  canDeleteWithClubHostPin = false,
+  onDeleteRoom,
 }) => {
   const isViewer = role === 'VIEWER';
   const canSwitchToView =
@@ -96,6 +106,14 @@ export const CloudRoomModal: React.FC<CloudRoomModalProps> = ({
   const [changePinError, setChangePinError] = useState<string | null>(null);
   const [isSavingPin, setIsSavingPin] = useState(false);
 
+  const [showDeleteRoomConfirm, setShowDeleteRoomConfirm] = useState(false);
+  const [deleteRoomPinInput, setDeleteRoomPinInput] = useState('');
+  const [deleteRoomError, setDeleteRoomError] = useState<string | null>(null);
+  const [isDeletingRoom, setIsDeletingRoom] = useState(false);
+
+  const hasSavedDeleteCredential =
+    (role === 'CO_HOST' && Boolean(pinCode?.trim())) || canDeleteWithClubHostPin;
+
   const hasEnvConfig = hasEnvSupabaseConfig();
   const hideConfigTab = isViewer || hasEnvConfig;
 
@@ -106,6 +124,9 @@ export const CloudRoomModal: React.FC<CloudRoomModalProps> = ({
       const customConfig = getSavedCustomSupabaseConfig();
       setCustomUrl(customConfig?.url ?? '');
       setCustomKey(customConfig?.anonKey ?? '');
+      setShowDeleteRoomConfirm(false);
+      setDeleteRoomPinInput('');
+      setDeleteRoomError(null);
     }
   }
 
@@ -575,6 +596,109 @@ create policy "Public delete receipts" on storage.objects for delete using (buck
                         Mở khóa
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {/* Xóa vĩnh viễn phòng trực tuyến (có bước xác nhận PIN) */}
+                {onDeleteRoom && (
+                  <div className="pt-2 border-t ui-divider space-y-2.5">
+                    {!showDeleteRoomConfirm ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteRoomError(null);
+                          setDeleteRoomPinInput('');
+                          setShowDeleteRoomConfirm(true);
+                        }}
+                        className="ui-btn ui-btn-danger-soft w-full justify-center"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                        <span>Xóa phòng</span>
+                      </button>
+                    ) : (
+                      <div className="ui-tile p-3.5 space-y-3">
+                        <p
+                          className="text-[13px] leading-relaxed"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          Xóa vĩnh viễn phòng{' '}
+                          <strong
+                            className="font-mono-tabular"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {roomCode}
+                          </strong>{' '}
+                          khỏi máy chủ? Dữ liệu CLB & lịch tuần không bị ảnh hưởng.
+                        </p>
+
+                        {!hasSavedDeleteCredential && (
+                          <input
+                            type="password"
+                            maxLength={32}
+                            value={deleteRoomPinInput}
+                            onChange={(e) => {
+                              setDeleteRoomPinInput(e.target.value);
+                              setDeleteRoomError(null);
+                            }}
+                            placeholder="Nhập PIN phòng hoặc PIN Host CLB..."
+                            className="ui-input font-mono-tabular font-bold"
+                          />
+                        )}
+
+                        {deleteRoomError && (
+                          <div className="ui-banner-danger px-3 py-2 text-[13px]">
+                            {deleteRoomError}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isDeletingRoom}
+                            onClick={() => {
+                              setShowDeleteRoomConfirm(false);
+                              setDeleteRoomError(null);
+                            }}
+                            className="ui-btn ui-btn-secondary flex-1"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              isDeletingRoom ||
+                              (!hasSavedDeleteCredential && !deleteRoomPinInput.trim())
+                            }
+                            onClick={async () => {
+                              if (!roomCode) return;
+                              setIsDeletingRoom(true);
+                              setDeleteRoomError(null);
+                              try {
+                                const res = await onDeleteRoom(
+                                  roomCode,
+                                  deleteRoomPinInput.trim() || undefined
+                                );
+                                if (!res.ok) {
+                                  vibrateWarning();
+                                  setDeleteRoomError(
+                                    res.error ?? 'Không thể xóa phòng trực tuyến.'
+                                  );
+                                } else {
+                                  vibrateSuccess();
+                                  setShowDeleteRoomConfirm(false);
+                                }
+                              } finally {
+                                setIsDeletingRoom(false);
+                              }
+                            }}
+                            className="ui-btn ui-btn-danger-soft flex-1 font-bold"
+                          >
+                            <Trash2 className="w-4 h-4 shrink-0" />
+                            <span>{isDeletingRoom ? 'Đang xóa...' : 'Xác nhận xóa'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </>

@@ -883,9 +883,9 @@ export const MyScheduleEditor: React.FC<MyScheduleEditorProps> = ({
         )}
 
         {isWeekLocked && !isHost && (
-          <div className="ui-banner-warning px-3.5 py-2.5 text-[14px] flex items-center gap-2">
+          <div className="ui-banner-warning px-3.5 py-2.5 text-[14px] font-semibold flex items-center gap-2">
             <Lock className="w-4 h-4 shrink-0" />
-            <span>Tuần lịch này đã được Host khóa sổ. Chỉ Host mới có thể điều chỉnh thêm.</span>
+            <span>Đã khóa lịch</span>
           </div>
         )}
 
